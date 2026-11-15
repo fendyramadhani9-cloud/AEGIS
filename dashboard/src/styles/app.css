@@ -940,8 +940,14 @@ body {
 /* ---------------- Fleet Status Grid ---------------- */
 .fleet {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   gap: var(--space-2);
+}
+
+@media (min-width: 640px) {
+  .fleet {
+    grid-template-columns: repeat(4, 1fr);
+  }
 }
 
 .fleet__cell {
@@ -2654,15 +2660,9 @@ body {
 
 .provenance-grid {
   display: grid;
-  grid-template-columns: 1fr;
-  gap: var(--space-2);
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-3);
   font-size: var(--text-xs);
-}
-
-@media (min-width: 600px) {
-  .provenance-grid {
-    grid-template-columns: 1fr 1fr;
-  }
 }
 
 .provenance-item {
@@ -3470,4 +3470,48 @@ body {
 .kpi-card__sub {
   font-size: var(--text-xs);
   color: var(--color-text-secondary);
+}
+
+/* ---------------- Language Switcher ---------------- */
+.lang-switch {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: var(--radius-full, 9999px);
+  background: var(--color-surface-2);
+  border: 1px solid var(--color-border);
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.lang-switch__btn {
+  border: 0;
+  background: transparent;
+  color: var(--color-text-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  line-height: 1;
+  padding: 5px 8px;
+  border-radius: var(--radius-full, 9999px);
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+
+.lang-switch__btn:hover {
+  color: var(--color-text);
+}
+
+.lang-switch__btn.is-active {
+  background: var(--color-brand);
+  color: #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
+}
+
+.login-lang-corner {
+  position: fixed;
+  top: 16px;
+  right: 16px;
+  z-index: 20;
 }

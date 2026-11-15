@@ -349,6 +349,9 @@ class FindingItem(BaseModel):
     checked_at: str
     indicators: List[str] = Field(default_factory=list)
     limits: str
+    resolved_at: Optional[str] = None
+    resolution_notes: Optional[str] = None
+    resolved_by: Optional[str] = None
     ai_state: str = "not_requested"
     ai_role: str = "SC Analysis Agent"
     ai_generated_at: Optional[str] = None
@@ -524,8 +527,51 @@ class SecurityFindingItem(BaseModel):
     remediation_reference: Optional[str] = None
     checked_at: str
     checker_version: Optional[str] = "1.0.0"
+    resolved_at: Optional[str] = None
+    resolution_notes: Optional[str] = None
+    resolved_by: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class UpdateFindingStatusRequest(BaseModel):
+    status: str = Field(..., description="Target status: 'resolved' | 'fail' | 'pass' | 'warning'")
+    note: Optional[str] = Field(None, description="Optional remediation / resolution note")
+    operator: Optional[str] = Field(None, description="Operator or administrator username")
+
+
+class PurgeDataRequest(BaseModel):
+    policy: str = Field("30d", description="Retention policy: '7d' | '30d' | '90d' | '365d' | 'custom'")
+    custom_cutoff_date: Optional[str] = Field(None, description="ISO timestamp cutoff for custom purge")
+    target_scope: str = Field("all", description="Scope to purge: 'all' | 'resolved_only' | 'incidents' | 'findings'")
+    dry_run: bool = Field(False, description="Simulate purge and return count of affected records without deleting")
+
+
+class PurgeDataResponse(BaseModel):
+    policy: str
+    cutoff_date: str
+    target_scope: str
+    dry_run: bool
+    purged_incidents: int
+    purged_alerts: int
+    purged_findings: int
+    purged_runs: int
+    purged_audit_logs: int
+    vacuumed: bool
+    database_size_bytes_before: int
+    database_size_bytes_after: int
+
+
+class DatabaseStorageStatsResponse(BaseModel):
+    database_size_bytes: int
+    total_incidents: int
+    resolved_incidents: int
+    total_security_runs: int
+    total_security_findings: int
+    resolved_security_findings: int
+    total_audit_logs: int
+    oldest_record_date: Optional[str] = None
+    newest_record_date: Optional[str] = None
 
 
 class PaginatedSecurityFindingsResponse(BaseModel):

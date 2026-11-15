@@ -23,7 +23,7 @@ from aegis_backend.source_attribution import classify_ip_source
 
 logger = logging.getLogger(__name__)
 
-CURRENT_SCHEMA_VERSION = 2
+CURRENT_SCHEMA_VERSION = 3
 
 
 class SqliteIncidentStore:
@@ -299,6 +299,28 @@ class SqliteIncidentStore:
                     conn.execute(
                         "INSERT INTO schema_migrations (version, applied_at, description) VALUES (?, ?, ?);",
                         (2, now_iso, "Security checker persistent runs and findings schema"),
+                    )
+                    conn.commit()
+
+                if current_ver < 3:
+                    # Migration v3: Finding resolution fields & retention indexes
+                    try:
+                        conn.execute("ALTER TABLE security_findings ADD COLUMN resolved_at TEXT;")
+                    except Exception:
+                        pass
+                    try:
+                        conn.execute("ALTER TABLE security_findings ADD COLUMN resolution_notes TEXT;")
+                    except Exception:
+                        pass
+                    try:
+                        conn.execute("ALTER TABLE security_findings ADD COLUMN resolved_by TEXT;")
+                    except Exception:
+                        pass
+
+                    now_iso = datetime.now(timezone.utc).isoformat()
+                    conn.execute(
+                        "INSERT INTO schema_migrations (version, applied_at, description) VALUES (?, ?, ?);",
+                        (3, now_iso, "Added finding resolution tracking fields"),
                     )
                     conn.commit()
 
@@ -1299,3 +1321,187 @@ class SqliteIncidentStore:
     def get_host_security_history(self, host_id: str, limit: int = 10) -> List[Dict[str, Any]]:
         runs, _ = self.list_security_runs(limit=limit, offset=0, host_id=host_id)
         return runs
+
+    def update_security_finding_status(
+        self,
+        finding_id: str,
+        status: str,
+        note: Optional[str] = None,
+        operator: str = "admin",
+    ) -> Optional[Dict[str, Any]]:
+        """Updates resolution status of a security finding."""
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with self._lock:
+            with self._connection() as conn:
+                cur = conn.execute("SELECT * FROM security_findings WHERE id = ? LIMIT 1;", (finding_id,))
+                row = cur.fetchone()
+                if not row:
+                    return None
+
+                resolved_at = now_iso if status.lower() in ("resolved", "remediated", "pass") else None
+                conn.execute("""
+                    UPDATE security_findings
+                    SET status = ?,
+                        resolution_notes = ?,
+                        resolved_by = ?,
+                        resolved_at = COALESCE(?, resolved_at)
+                    WHERE id = ?;
+                """, (status, note, operator, resolved_at, finding_id))
+                conn.commit()
+
+                updated_cur = conn.execute("SELECT * FROM security_findings WHERE id = ? LIMIT 1;", (finding_id,))
+                return dict(updated_cur.fetchone())
+
+    def get_database_storage_stats(self) -> Dict[str, Any]:
+        """Calculates storage footprint and record totals across SQLite tables."""
+        import os
+        size_bytes = 0
+        try:
+            if os.path.exists(self.db_path):
+                size_bytes = os.path.getsize(self.db_path)
+        except Exception:
+            pass
+
+        with self._lock:
+            with self._connection() as conn:
+                inc_cur = conn.execute("SELECT COUNT(*), SUM(CASE WHEN status IN ('resolved', 'closed', 'contained') THEN 1 ELSE 0 END), MIN(created_at), MAX(created_at) FROM incidents;")
+                inc_row = inc_cur.fetchone()
+                total_inc = inc_row[0] or 0
+                res_inc = inc_row[1] or 0
+                oldest_inc = inc_row[2]
+                newest_inc = inc_row[3]
+
+                runs_cur = conn.execute("SELECT COUNT(*) FROM security_check_runs;")
+                total_runs = runs_cur.fetchone()[0] or 0
+
+                fnd_cur = conn.execute("SELECT COUNT(*), SUM(CASE WHEN status IN ('resolved', 'pass') THEN 1 ELSE 0 END), MIN(created_at), MAX(created_at) FROM security_findings;")
+                fnd_row = fnd_cur.fetchone()
+                total_fnd = fnd_row[0] or 0
+                res_fnd = fnd_row[1] or 0
+                oldest_fnd = fnd_row[2]
+                newest_fnd = fnd_row[3]
+
+                # Determine global oldest / newest
+                dates = [d for d in [oldest_inc, oldest_fnd] if d]
+                oldest_date = min(dates) if dates else None
+                dates_max = [d for d in [newest_inc, newest_fnd] if d]
+                newest_date = max(dates_max) if dates_max else None
+
+                return {
+                    "database_size_bytes": size_bytes,
+                    "total_incidents": total_inc,
+                    "resolved_incidents": res_inc,
+                    "total_security_runs": total_runs,
+                    "total_security_findings": total_fnd,
+                    "resolved_security_findings": res_fnd,
+                    "total_audit_logs": 0,
+                    "oldest_record_date": oldest_date,
+                    "newest_record_date": newest_date,
+                }
+
+    def purge_retained_data(
+        self,
+        cutoff_iso: str,
+        target_scope: str = "all",
+        dry_run: bool = False,
+    ) -> Dict[str, Any]:
+        """
+        Purges historical incidents, security findings, and runs older than cutoff_iso.
+        Optionally executes VACUUM to reclaim filesystem disk space.
+        """
+        import os
+        size_before = 0
+        try:
+            if os.path.exists(self.db_path):
+                size_before = os.path.getsize(self.db_path)
+        except Exception:
+            pass
+
+        with self._lock:
+            with self._connection() as conn:
+                # 1. Count incidents to purge
+                inc_where = ["created_at < ?"]
+                inc_params: List[Any] = [cutoff_iso]
+                if target_scope == "resolved_only":
+                    inc_where.append("status IN ('resolved', 'closed', 'contained', 'false_positive')")
+
+                inc_sql_where = " AND ".join(inc_where)
+                count_inc_cur = conn.execute(f"SELECT COUNT(*) FROM incidents WHERE {inc_sql_where};", inc_params)
+                count_inc = count_inc_cur.fetchone()[0] or 0
+
+                # 2. Count findings to purge
+                fnd_where = ["created_at < ?"]
+                fnd_params: List[Any] = [cutoff_iso]
+                if target_scope == "resolved_only":
+                    fnd_where.append("status IN ('resolved', 'remediated', 'pass')")
+
+                fnd_sql_where = " AND ".join(fnd_where)
+                count_fnd_cur = conn.execute(f"SELECT COUNT(*) FROM security_findings WHERE {fnd_sql_where};", fnd_params)
+                count_fnd = count_fnd_cur.fetchone()[0] or 0
+
+                # 3. Count runs to purge (runs whose completed_at is older than cutoff)
+                count_runs_cur = conn.execute("SELECT COUNT(*) FROM security_check_runs WHERE created_at < ?;", (cutoff_iso,))
+                count_runs = count_runs_cur.fetchone()[0] or 0
+
+                if dry_run:
+                    return {
+                        "purged_incidents": count_inc,
+                        "purged_alerts": 0,
+                        "purged_findings": count_fnd,
+                        "purged_runs": count_runs,
+                        "purged_audit_logs": 0,
+                        "vacuumed": False,
+                        "database_size_bytes_before": size_before,
+                        "database_size_bytes_after": size_before,
+                    }
+
+                # Perform actual deletions if scope matches
+                del_inc = 0
+                if target_scope in ("all", "resolved_only", "incidents"):
+                    # Cascades to incident_alerts, incident_timeline, incident_risk_factors, ai_analyses
+                    conn.execute(f"DELETE FROM incidents WHERE {inc_sql_where};", inc_params)
+                    del_inc = count_inc
+
+                del_fnd = 0
+                if target_scope in ("all", "resolved_only", "findings"):
+                    conn.execute(f"DELETE FROM security_findings WHERE {fnd_sql_where};", fnd_params)
+                    del_fnd = count_fnd
+
+                del_runs = 0
+                if target_scope in ("all", "runs") and target_scope != "resolved_only":
+                    # Delete runs without remaining findings or older than cutoff
+                    conn.execute("DELETE FROM security_check_runs WHERE created_at < ?;", (cutoff_iso,))
+                    del_runs = count_runs
+
+                conn.commit()
+
+        # Reclaim disk space via VACUUM outside the explicit transaction
+        vacuumed = False
+        if not dry_run:
+            try:
+                with self._lock:
+                    with self._connection() as vac_conn:
+                        vac_conn.execute("VACUUM;")
+                        vac_conn.commit()
+                vacuumed = True
+            except Exception as e:
+                logger.warning("VACUUM failed after retention purge: %s", e)
+
+        size_after = size_before
+        try:
+            if os.path.exists(self.db_path):
+                size_after = os.path.getsize(self.db_path)
+        except Exception:
+            pass
+
+        return {
+            "purged_incidents": del_inc,
+            "purged_alerts": 0,
+            "purged_findings": del_fnd,
+            "purged_runs": del_runs,
+            "purged_audit_logs": 0,
+            "vacuumed": vacuumed,
+            "database_size_bytes_before": size_before,
+            "database_size_bytes_after": size_after,
+        }
+

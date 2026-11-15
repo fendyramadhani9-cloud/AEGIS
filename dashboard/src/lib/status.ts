@@ -78,6 +78,12 @@ export const findingStatusMeta: Record<FindingStatus, StatusMeta> = {
     icon: CircleDashed,
     hint: 'Data unavailable or insufficient permission — result unknown',
   },
+  resolved: {
+    label: 'Resolved',
+    tone: 'healthy',
+    icon: CircleCheck,
+    hint: 'Remediated or verified resolved by administrator',
+  },
 };
 
 export const sourceStatusMeta: Record<SourceStatus, StatusMeta> = {

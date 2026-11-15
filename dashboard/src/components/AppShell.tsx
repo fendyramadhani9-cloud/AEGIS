@@ -21,31 +21,58 @@ import {
 import { LogoMark } from './states';
 import { useToast } from './Toast';
 import { usePrefs, type ThemePref } from '../lib/preferences';
+import { useI18n } from '../lib/i18n';
 import { usePwaInstall } from '../lib/pwa';
 import { actions, api, hostName } from '../data/api';
 import { getStoredUser, logoutUser } from '../data/api';
 import { useNow, useQuery } from '../lib/hooks';
 import { countdown } from '../lib/time';
 
+export function LangSwitch() {
+  const { lang, setLang } = useI18n();
+  return (
+    <div className="lang-switch" role="group" aria-label={lang === 'id' ? 'Pilih bahasa' : 'Select language'}>
+      <button
+        type="button"
+        className={`lang-switch__btn ${lang === 'id' ? 'is-active' : ''}`}
+        onClick={() => setLang('id')}
+        aria-pressed={lang === 'id'}
+        title="Bahasa Indonesia"
+      >
+        ID
+      </button>
+      <button
+        type="button"
+        className={`lang-switch__btn ${lang === 'en' ? 'is-active' : ''}`}
+        onClick={() => setLang('en')}
+        aria-pressed={lang === 'en'}
+        title="English"
+      >
+        EN
+      </button>
+    </div>
+  );
+}
+
 const NAV_DESKTOP = [
-  { to: '/', label: 'Overview', icon: LayoutGrid, end: true },
-  { to: '/hosts', label: 'Hosts', icon: Server },
-  { to: '/incidents', label: 'Incidents', icon: Flame, match: ['/incidents'] },
-  { to: '/detections', label: 'Detections', icon: ShieldAlert, match: ['/detections', '/alerts', '/findings'] },
-  { to: '/timeline', label: 'Timeline', icon: ListTree },
-  { to: '/mitre', label: 'MITRE Matrix', icon: Crosshair },
-  { to: '/evidence', label: 'Evidence Mode', icon: Radio },
-  { to: '/reports', label: 'Reports', icon: FileText, match: ['/reports'] },
-  { to: '/audit', label: 'Audit Log', icon: History, match: ['/audit'] },
+  { to: '/', labelEn: 'Overview', labelId: 'Ringkasan', icon: LayoutGrid, end: true },
+  { to: '/hosts', labelEn: 'Hosts', labelId: 'Host', icon: Server },
+  { to: '/incidents', labelEn: 'Incidents', labelId: 'Insiden', icon: Flame, match: ['/incidents'] },
+  { to: '/detections', labelEn: 'Detections', labelId: 'Deteksi', icon: ShieldAlert, match: ['/detections', '/alerts', '/findings'] },
+  { to: '/timeline', labelEn: 'Timeline', labelId: 'Linimasa', icon: ListTree },
+  { to: '/mitre', labelEn: 'MITRE Matrix', labelId: 'Matriks MITRE', icon: Crosshair },
+  { to: '/evidence', labelEn: 'Evidence Mode', labelId: 'Mode Bukti', icon: Radio },
+  { to: '/reports', labelEn: 'Reports', labelId: 'Laporan', icon: FileText, match: ['/reports'] },
+  { to: '/audit', labelEn: 'Audit Log', labelId: 'Log Audit', icon: History, match: ['/audit'] },
 ];
 
 const NAV_MOBILE = [
-  { to: '/', label: 'Overview', icon: LayoutGrid, end: true },
-  { to: '/hosts', label: 'Hosts', icon: Server },
-  { to: '/incidents', label: 'Incidents', icon: Flame, match: ['/incidents'] },
-  { to: '/detections', label: 'Detections', icon: ShieldAlert, match: ['/detections', '/alerts', '/findings'] },
-  { to: '/mitre', label: 'MITRE', icon: Crosshair },
-  { to: '/reports', label: 'Reports', icon: FileText, match: ['/reports'] },
+  { to: '/', labelEn: 'Overview', labelId: 'Ringkasan', icon: LayoutGrid, end: true },
+  { to: '/hosts', labelEn: 'Hosts', labelId: 'Host', icon: Server },
+  { to: '/incidents', labelEn: 'Incidents', labelId: 'Insiden', icon: Flame, match: ['/incidents'] },
+  { to: '/detections', labelEn: 'Detections', labelId: 'Deteksi', icon: ShieldAlert, match: ['/detections', '/alerts', '/findings'] },
+  { to: '/mitre', labelEn: 'MITRE', labelId: 'MITRE', icon: Crosshair },
+  { to: '/reports', labelEn: 'Reports', labelId: 'Laporan', icon: FileText, match: ['/reports'] },
 ];
 
 export function AppLayout() {
@@ -72,6 +99,7 @@ function DesktopSidebar() {
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const { resolvedTheme, update } = usePrefs();
+  const { lang, tr } = useI18n();
   const { isInstalled, canDirectInstall, isIos, promptInstall } = usePwaInstall();
   const toast = useToast();
   const now = useNow(1000);
@@ -126,16 +154,16 @@ function DesktopSidebar() {
           <LogoMark size={36} />
           <div className="desktop-sidebar__brand-text">
             <span className="desktop-sidebar__brand-name">AEGIS</span>
-            <span className="desktop-sidebar__brand-tag">Cloud Defense Platform</span>
+            <span className="desktop-sidebar__brand-tag">{tr('Cloud Defense Platform', 'Platform Pertahanan Cloud')}</span>
           </div>
         </NavLink>
       </div>
 
       {activeSession && (
-        <NavLink to="/evidence" className="sidebar-evidence-pill" title="Emergency Evidence Mode active">
+        <NavLink to="/evidence" className="sidebar-evidence-pill" title={tr('Emergency Evidence Mode active', 'Mode Bukti Darurat aktif')}>
           <span className="sidebar-evidence-pill__pulse" aria-hidden />
           <div className="sidebar-evidence-pill__text">
-            <strong>Evidence Mode</strong>
+            <strong>{tr('Evidence Mode', 'Mode Bukti')}</strong>
             <span>
               {hostName(activeSession.hostId)} · {countdown(evidenceLeft)}
             </span>
@@ -144,9 +172,10 @@ function DesktopSidebar() {
         </NavLink>
       )}
 
-      <nav className="desktop-sidebar__nav" aria-label="Main menu">
-        {NAV_DESKTOP.map(({ to, label, icon: Icon, end, match }) => {
+      <nav className="desktop-sidebar__nav" aria-label={tr('Main menu', 'Menu utama')}>
+        {NAV_DESKTOP.map(({ to, labelEn, labelId, icon: Icon, end, match }) => {
           const forced = match?.some((m) => pathname.startsWith(m));
+          const label = lang === 'id' ? labelId : labelEn;
           let badgeCount: number | null = null;
           if (to === '/incidents' && q.data) {
             badgeCount = q.data.incidentCount;
@@ -212,14 +241,14 @@ function DesktopSidebar() {
           <div className="sidebar-system-status">
             <div className="sidebar-system-status__row">
               <span className="sidebar-system-status__dot is-ok" aria-hidden />
-              <span>Rules Engine: Active</span>
+              <span>{tr('Rules Engine: Active', 'Mesin Aturan: Aktif')}</span>
             </div>
             <div className="sidebar-system-status__row">
               <span
                 className={`sidebar-system-status__dot ${q.data.system.aiProvider === 'ok' ? 'is-ok' : 'is-warn'}`}
                 aria-hidden
               />
-              <span>AI Provider: {q.data.system.aiProvider === 'ok' ? 'Online' : 'Degraded'}</span>
+              <span>{tr('AI Provider', 'Penyedia AI')}: {q.data.system.aiProvider === 'ok' ? 'Online' : tr('Degraded', 'Terdegradasi')}</span>
             </div>
           </div>
         )}
@@ -232,15 +261,15 @@ function DesktopSidebar() {
             }
           >
             <Settings2 className="desktop-sidebar__icon" aria-hidden />
-            <span>Settings</span>
+            <span>{tr('Settings', 'Pengaturan')}</span>
           </NavLink>
 
           <button
             type="button"
             className="sidebar-theme-toggle"
             onClick={toggleTheme}
-            aria-label={`Switch to ${resolvedTheme === 'dark' ? 'light' : 'dark'} mode`}
-            title={`Current: ${resolvedTheme} mode`}
+            aria-label={tr(`Switch to ${resolvedTheme === 'dark' ? 'light' : 'dark'} mode`, `Ganti ke mode ${resolvedTheme === 'dark' ? 'terang' : 'gelap'}`)}
+            title={tr(`Current: ${resolvedTheme} mode`, `Saat ini: mode ${resolvedTheme === 'dark' ? 'gelap' : 'terang'}`)}
           >
             {resolvedTheme === 'dark' ? <Sun aria-hidden /> : <Moon aria-hidden />}
           </button>
@@ -251,10 +280,10 @@ function DesktopSidebar() {
             type="button"
             className="sidebar-logout-btn"
             onClick={handleLogout}
-            title="Sign out of current session"
+            title={tr('Sign out of current session', 'Keluar dari sesi saat ini')}
           >
             <LogOut size={14} aria-hidden />
-            <span>Sign Out</span>
+            <span>{tr('Sign Out', 'Keluar')}</span>
           </button>
         )}
       </div>
@@ -264,10 +293,12 @@ function DesktopSidebar() {
 
 function BottomNav() {
   const { pathname } = useLocation();
+  const { lang } = useI18n();
   return (
-    <nav className="bottom-nav" aria-label="Primary Mobile Navigation">
-      {NAV_MOBILE.map(({ to, label, icon: Icon, end, match }) => {
+    <nav className="bottom-nav" aria-label={lang === 'id' ? 'Navigasi Mobile Utama' : 'Primary Mobile Navigation'}>
+      {NAV_MOBILE.map(({ to, labelEn, labelId, icon: Icon, end, match }) => {
         const forced = match?.some((m) => pathname.startsWith(m));
+        const label = lang === 'id' ? labelId : labelEn;
         return (
           <NavLink
             key={to}
@@ -343,6 +374,8 @@ export function Screen({
 
           <div className="app-header__actions">
             {actions}
+
+            <LangSwitch />
 
             {!isInstalled && !back && (
               <button

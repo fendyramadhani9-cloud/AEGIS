@@ -24,6 +24,7 @@ import type { IncidentSeverity, IncidentStatus } from '../data/types';
 import { useQuery } from '../lib/hooks';
 import { incidentStatusMeta } from '../lib/status';
 import { useTimeFormat } from '../lib/time';
+import { useI18n } from '../lib/i18n';
 
 type StatusFilter = 'all' | IncidentStatus;
 type RiskFilter = 'all' | IncidentSeverity;
@@ -39,6 +40,7 @@ export function IncidentsScreen() {
   const [notice, setNotice] = useState<{ tone: 'healthy' | 'critical' | 'warning'; text: string } | null>(null);
 
   const { when } = useTimeFormat();
+  const { tr } = useI18n();
 
   const setParam = (key: string, val: string) => {
     const next = new URLSearchParams(params);
@@ -89,7 +91,7 @@ export function IncidentsScreen() {
 
   return (
     <Screen
-      title="Incident Investigation"
+      title={tr('Incident Investigation', 'Investigasi Insiden')}
       actions={
         <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
           <Button
@@ -269,13 +271,15 @@ export function IncidentsScreen() {
                   }}
                 >
                   <div style={{ fontSize: '0.8rem', color: 'var(--color-text-muted)', marginBottom: '4px' }}>
-                    Critical / High Risk
+                    {tr('Critical / High Risk', 'Risiko Kritis / Tinggi')}
                   </div>
                   <div style={{ fontSize: '1.8rem', fontWeight: 700, color: '#ef4444' }}>
-                    {summary.criticalIncidents + summary.highIncidents}
+                    {(summary.criticalIncidents + summary.highIncidents) ||
+                      incidents.filter((i) => i.riskLevel === 'critical' || i.riskLevel === 'high').length}
                   </div>
                   <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', marginTop: '4px' }}>
-                    {summary.criticalIncidents} Critical · {summary.highIncidents} High
+                    {summary.criticalIncidents || incidents.filter((i) => i.riskLevel === 'critical').length} {tr('Critical', 'Kritis')} ·{' '}
+                    {summary.highIncidents || incidents.filter((i) => i.riskLevel === 'high').length} {tr('High', 'Tinggi')}
                   </div>
                 </div>
 
@@ -288,13 +292,20 @@ export function IncidentsScreen() {
                   }}
                 >
                   <div style={{ fontSize: '0.8rem', color: 'var(--color-text-muted)', marginBottom: '4px' }}>
-                    Average Risk Score
+                    {tr('Average Risk Score', 'Skor Risiko Rata-rata')}
                   </div>
                   <div style={{ fontSize: '1.8rem', fontWeight: 700, color: '#38bdf8' }}>
-                    {summary.avgRiskScore.toFixed(0)} <span style={{ fontSize: '1rem', fontWeight: 400 }}>/ 100</span>
+                    {(
+                      summary.avgRiskScore > 0
+                        ? summary.avgRiskScore
+                        : incidents.length > 0
+                          ? incidents.reduce((acc, i) => acc + (i.riskScore ?? 0), 0) / incidents.length
+                          : 0
+                    ).toFixed(0)}{' '}
+                    <span style={{ fontSize: '1rem', fontWeight: 400 }}>/ 100</span>
                   </div>
                   <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', marginTop: '4px' }}>
-                    Multi-factor scoring model
+                    {tr('Multi-factor scoring model', 'Model penilaian multi-faktor')}
                   </div>
                 </div>
               </div>

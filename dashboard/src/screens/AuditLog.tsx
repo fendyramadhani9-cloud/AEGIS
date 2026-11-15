@@ -7,12 +7,14 @@ import { Button, Chips, Notice, PageIntro, Section } from '../components/ui';
 import { api } from '../data/api';
 import type { OperatorAuditLog } from '../data/types';
 import { useQuery } from '../lib/hooks';
+import { useI18n } from '../lib/i18n';
 
 type TargetFilter = 'all' | 'alert' | 'finding' | 'evidence_session' | 'report' | 'system';
 
 export function AuditLogScreen() {
   const [searchQuery, setSearchQuery] = useState('');
   const [targetFilter, setTargetFilter] = useState<TargetFilter>('all');
+  const { tr } = useI18n();
 
   const q = useQuery(() => api.auditLogs());
 
@@ -28,7 +30,7 @@ export function AuditLogScreen() {
 
   return (
     <Screen
-      title="Audit Log"
+      title={tr('Audit Log', 'Log Audit')}
       back="/"
       actions={
         q.data && q.data.length > 0 ? (
@@ -38,7 +40,7 @@ export function AuditLogScreen() {
             icon={Download}
             onClick={() => handleExportJson(q.data ?? [])}
           >
-            Export JSON
+            {tr('Export JSON', 'Ekspor JSON')}
           </Button>
         ) : undefined
       }

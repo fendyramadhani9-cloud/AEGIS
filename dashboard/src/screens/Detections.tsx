@@ -27,6 +27,7 @@ import {
   sourceLabel,
 } from '../lib/status';
 import { useTimeFormat } from '../lib/time';
+import { useI18n } from '../lib/i18n';
 
 type Tab = 'alerts' | 'checks';
 type SevFilter = 'all' | Severity;
@@ -48,6 +49,7 @@ export function DetectionsScreen() {
   const [triggering, setTriggering] = useState(false);
   const [triggerNotice, setTriggerNotice] = useState<{ tone: 'healthy' | 'critical'; text: string } | null>(null);
   const { when } = useTimeFormat();
+  const { tr } = useI18n();
 
   const set = (patch: Record<string, string>) => {
     const next = new URLSearchParams(params);
@@ -91,17 +93,17 @@ export function DetectionsScreen() {
 
   return (
     <Screen
-      title="Detections"
+      title={tr('Detections', 'Deteksi')}
       subheader={
         <Segmented<Tab>
-          label="Detection type"
+          label={tr('Detection type', 'Jenis deteksi')}
           value={tab}
           onChange={(v) => set({ tab: v })}
           options={[
-            { value: 'alerts', label: 'RM alerts', count: q.data?.alerts.length },
+            { value: 'alerts', label: tr('RM alerts', 'Peringatan RM'), count: q.data?.alerts.length },
             {
               value: 'checks',
-              label: 'SC checks',
+              label: tr('SC checks', 'Pemeriksaan SC'),
               count: q.data?.findings.filter((f) => f.status === 'fail').length,
             },
           ]}
@@ -110,8 +112,14 @@ export function DetectionsScreen() {
     >
       <PageIntro>
         {tab === 'alerts'
-          ? 'Runtime Monitor alerts: deterministic rules matched on collected logs with separated Severity (impact) and Confidence (evidence certainty).'
-          : 'Security Checker results: read-only configuration audits run across the fleet.'}
+          ? tr(
+              'Runtime Monitor alerts: deterministic rules matched on collected logs with separated Severity (impact) and Confidence (evidence certainty).',
+              'Peringatan Runtime Monitor: aturan deterministik yang dicocokkan pada log terkumpul dengan pemisahan Severity (dampak) dan Confidence (kepastian bukti).',
+            )
+          : tr(
+              'Security Checker results: read-only configuration audits run across the fleet.',
+              'Hasil Security Checker: audit konfigurasi read-only yang dijalankan di seluruh armada host.',
+            )}
       </PageIntro>
 
       <QueryView query={q}>

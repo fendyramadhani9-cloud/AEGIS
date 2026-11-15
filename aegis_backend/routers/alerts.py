@@ -155,6 +155,7 @@ def analyze_alert(
     alert_id: str,
     force: bool = Query(default=False, description="Bypass per-alert cooldown cache"),
     cooldown_sec: int = Query(default=10, ge=0, le=300, description="Cooldown window in seconds"),
+    lang: str = Query(default="en", pattern="^(en|id)$", description="Output language (en or id)"),
     repo: BaseAegisRepository = Depends(get_scoped_repository),
 ):
     """
@@ -178,7 +179,7 @@ def analyze_alert(
                 except Exception:
                     pass
         evidence_items = repo.get_alert_evidence(alert_id) or []
-        return run_alert_ai_analysis(alert, evidence_items, repo=repo)
+        return run_alert_ai_analysis(alert, evidence_items, repo=repo, lang=lang)
     except HTTPException:
         raise
     except Exception as e:
@@ -196,6 +197,7 @@ def analyze_alert(
 )
 def get_alert_handoff(
     alert_id: str,
+    lang: str = Query(default="en", pattern="^(en|id)$", description="Output language (en or id)"),
     repo: BaseAegisRepository = Depends(get_scoped_repository),
 ):
     """
@@ -213,7 +215,45 @@ def get_alert_handoff(
         host = repo.get_host_by_id(host_id)
         evidence_items = repo.get_alert_evidence(alert_id) or []
         gaps = detect_collection_gaps([host] if host else [], host_id=host_id)
-        return generate_handoff_document(alert, host, evidence_items, gaps=gaps)
+
+        def _unwrap(res):
+            if isinstance(res, tuple) and len(res) >= 1 and isinstance(res[0], list):
+                return res[0]
+            return res if isinstance(res, list) else []
+
+        posture_findings = []
+        related_alerts = []
+        related_incidents = []
+        host_metrics = None
+        try:
+            posture_findings = _unwrap(repo.list_security_findings(host_id=host_id, limit=50))
+        except Exception:
+            posture_findings = []
+        try:
+            related_alerts = _unwrap(repo.list_alerts(host_id=host_id, limit=15))
+        except Exception:
+            related_alerts = []
+        try:
+            related_incidents = _unwrap(repo.list_incidents(host_id=host_id, limit=5))
+        except Exception:
+            related_incidents = []
+        try:
+            from aegis_backend.metrics_store import metrics_store
+            host_metrics = metrics_store.get(host_id)
+        except Exception:
+            host_metrics = None
+
+        return generate_handoff_document(
+            alert,
+            host,
+            evidence_items,
+            gaps=gaps,
+            posture_findings=posture_findings,
+            related_alerts=related_alerts,
+            related_incidents=related_incidents,
+            host_metrics=host_metrics,
+            lang=lang,
+        )
     except HTTPException:
         raise
     except Exception as e:

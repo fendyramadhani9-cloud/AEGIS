@@ -9,10 +9,12 @@ import { actions, api, getAuthToken, hostName } from '../data/api';
 import { useQuery } from '../lib/hooks';
 import { reportStatusMeta } from '../lib/status';
 import { useTimeFormat } from '../lib/time';
+import { useI18n } from '../lib/i18n';
 
 export function ReportDetailScreen() {
   const { id = '' } = useParams();
   const { dateTime } = useTimeFormat();
+  const { tr } = useI18n();
   const toast = useToast();
   const [downloading, setDownloading] = useState(false);
 
@@ -28,10 +30,10 @@ export function ReportDetailScreen() {
   }, [id]);
 
   return (
-    <Screen title="Report Details" back="/reports">
+    <Screen title={tr('Report Details', 'Detail Laporan')} back="/reports">
       <QueryView query={q} loading={<SkeletonBlock height={220} />}>
         {({ report, hosts, alerts, findings, gaps }) => {
-          if (!report) return <EmptyState icon={FileText} title="Report not found" />;
+          if (!report) return <EmptyState icon={FileText} title={tr('Report not found', 'Laporan tidak ditemukan')} />;
 
           const meta = reportStatusMeta[report.status];
           const matchedAlerts = alerts.filter((a) => report.hostIds.includes(a.hostId));

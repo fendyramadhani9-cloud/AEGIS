@@ -7,6 +7,7 @@ import { api, hostName } from '../data/api';
 import type { Alert } from '../data/types';
 import { useQuery } from '../lib/hooks';
 import { useTimeFormat } from '../lib/time';
+import { useI18n } from '../lib/i18n';
 
 interface MitreTechniqueDef {
   id: string;
@@ -44,15 +45,19 @@ const MITRE_TECHNIQUES: MitreTechniqueDef[] = [
 
 export function MitreMatrixScreen() {
   const { when } = useTimeFormat();
+  const { tr } = useI18n();
   const q = useQuery(async () => {
     const [alerts, hosts] = await Promise.all([api.alerts(), api.hosts()]);
     return { alerts, hosts };
   });
 
   return (
-    <Screen title="MITRE ATT&CK Matrix">
+    <Screen title={tr('MITRE ATT&CK Matrix', 'Matriks MITRE ATT&CK')}>
       <PageIntro>
-        Live mapping of deterministic detections across MITRE ATT&CK and ATLAS kill-chain tactics (host, container, Kubernetes, and AI guardrail telemetry).
+        {tr(
+          'Live mapping of deterministic detections across MITRE ATT&CK and ATLAS kill-chain tactics (host, container, Kubernetes, and AI guardrail telemetry).',
+          'Pemetaan langsung deteksi deterministik lintas taktik kill-chain MITRE ATT&CK dan ATLAS (telemetri host, container, Kubernetes, dan guardrail AI).',
+        )}
       </PageIntro>
 
       <QueryView query={q} loading={<SkeletonBlock height={240} />}>

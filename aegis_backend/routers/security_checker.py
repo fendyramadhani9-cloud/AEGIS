@@ -23,6 +23,7 @@ from aegis_backend.schemas import (
     AgentSecurityCheckResultsResponse,
     TriggerRunRequest,
     TriggerRunResponse,
+    UpdateFindingStatusRequest,
 )
 
 logger = logging.getLogger("aegis_backend.security_checker")
@@ -190,6 +191,56 @@ def get_security_finding_detail(
             detail=f"Security finding with ID '{finding_id}' not found.",
         )
     return SecurityFindingItem.model_validate(fnd)
+
+
+@router.patch("/findings/{finding_id}/status", response_model=SecurityFindingItem)
+def update_security_finding_status(
+    finding_id: str,
+    payload: UpdateFindingStatusRequest,
+    repo: BaseAegisRepository = Depends(get_scoped_repository),
+):
+    """Marks finding as resolved or updates its remediation status."""
+    fnd = repo.get_security_finding_by_id(finding_id)
+    if not fnd:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Security finding with ID '{finding_id}' not found.",
+        )
+
+    updated = repo.update_security_finding_status(
+        finding_id=finding_id,
+        status=payload.status,
+        note=payload.note,
+        operator=payload.operator or "ops-admin",
+    )
+    if not updated:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Failed to update finding '{finding_id}'.",
+        )
+
+    # Also sync into in-memory op_store if present
+    from aegis_backend.incident_service import op_store
+    hid = fnd.get("host_id")
+    if hid and hid in op_store.host_findings:
+        for it in op_store.host_findings[hid]:
+            if it.id == finding_id:
+                it.status = payload.status
+                it.resolution_notes = payload.note
+                it.resolved_by = payload.operator or "ops-admin"
+                it.resolved_at = datetime.now(timezone.utc).isoformat() if payload.status in ("resolved", "pass") else None
+                break
+
+    op_store.record_audit(
+        actor=payload.operator or "ops-admin",
+        action="update_finding_status",
+        target_type="finding",
+        target_id=finding_id,
+        summary=f"Updated finding {finding_id} status: {fnd.get('status')} -> {payload.status}",
+        details={"previous_status": fnd.get("status"), "new_status": payload.status, "note": payload.note},
+    )
+
+    return SecurityFindingItem.model_validate(updated)
 
 
 # ==============================================================================

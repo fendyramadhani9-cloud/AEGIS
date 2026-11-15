@@ -12,6 +12,7 @@ import {
   KillChainCard,
   ProvenanceCard,
   RecoveryVerificationCard,
+  RemediationActionCard,
   RuleLogicCard,
 } from '../components/domain';
 import { EmptyState, QueryView, SkeletonBlock } from '../components/states';
@@ -20,12 +21,14 @@ import { actions, api } from '../data/api';
 import { useQuery } from '../lib/hooks';
 import { confidenceMeta, investigationStatusMeta, severityMeta, sourceLabel } from '../lib/status';
 import { useTimeFormat } from '../lib/time';
+import { useI18n } from '../lib/i18n';
 
 const WINDOW = 60 * 60_000;
 
 export function AlertDetailScreen() {
   const { id = '' } = useParams();
   const { time, dateTime, when } = useTimeFormat();
+  const { tr } = useI18n();
 
   const q = useQuery(async () => {
     const alert = await api.alert(id);
@@ -49,10 +52,10 @@ export function AlertDetailScreen() {
   }, [id]);
 
   return (
-    <Screen title="RM Alert Details" back="/detections">
+    <Screen title={tr('RM Alert Details', 'Detail Peringatan RM')} back="/detections">
       <QueryView query={q} loading={<SkeletonBlock height={240} />}>
         {(data) => {
-          if (!data) return <EmptyState icon={CircleHelp} title="Alert not found" />;
+          if (!data) return <EmptyState icon={CircleHelp} title={tr('Alert not found', 'Peringatan tidak ditemukan')} />;
           const { alert, events, nearGaps, host, activeEvidence, replay, context } = data;
           const sev = severityMeta[alert.severity];
           const conf = alert.confidence ? confidenceMeta[alert.confidence] : undefined;
@@ -115,6 +118,9 @@ export function AlertDetailScreen() {
                 {/* 8. AI Investigation & Remediation Handoff (.md) */}
                 <HandoffCard alertId={alert.id} />
 
+                {/* 8b. Permission-Gated Agent Remediation Playbooks */}
+                <RemediationActionCard targetType="alert" targetId={alert.id} />
+
                 {/* 9. Continuous Monitoring & Automatic Recovery Verification */}
                 <RecoveryVerificationCard alertId={alert.id} />
 
@@ -127,24 +133,24 @@ export function AlertDetailScreen() {
                 {/* 10. Chronological Incident Replay */}
                 {replay && <IncidentReplayCard replay={replay} />}
 
-                <Section title="Why this alert fired">
+                <Section title={tr('Why this alert fired', 'Mengapa peringatan ini terpicu')}>
                   <Group>
                     <p className="prose">{alert.reason}</p>
                     <KeyValues
                       items={[
-                        ['Rule ID', <><Tag>{alert.ruleId}</Tag> <span className="muted">v{alert.ruleVersion}</span></>],
-                        ['Detected by', 'Rules Engine (deterministic detection)'],
-                        ['Log Source', <>{sourceLabel[alert.source]} <Tag>{alert.source}</Tag></>],
+                        [tr('Rule ID', 'ID Aturan'), <><Tag>{alert.ruleId}</Tag> <span className="muted">v{alert.ruleVersion}</span></>],
+                        [tr('Detected by', 'Dideteksi oleh'), tr('Rules Engine (deterministic detection)', 'Mesin Aturan (deteksi deterministik)')],
+                        [tr('Log Source', 'Sumber Log'), <>{sourceLabel[alert.source]} <Tag>{alert.source}</Tag></>],
                       ]}
                     />
                   </Group>
                 </Section>
 
                 <Section
-                  title={`Supporting events (${events.length})`}
+                  title={`${tr('Supporting events', 'Event pendukung')} (${events.length})`}
                   description={
                     <span className="inline-icon">
-                      <Lock aria-hidden /> Normalized, filtered fields. Secrets are never collected or shown.
+                      <Lock aria-hidden /> {tr('Normalized, filtered fields. Secrets are never collected or shown.', 'Field ternormalisasi & tersaring. Rahasia tidak pernah dikumpulkan atau ditampilkan.')}
                     </span>
                   }
                 >

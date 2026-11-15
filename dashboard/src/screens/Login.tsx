@@ -2,11 +2,14 @@ import { useState, type FormEvent } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { Shield, Lock, User, Eye, EyeOff, AlertTriangle, ArrowRight } from 'lucide-react';
 import { LogoMark } from '../components/states';
+import { LangSwitch } from '../components/AppShell';
 import { loginUser } from '../data/api';
+import { useI18n } from '../lib/i18n';
 
 export function LoginScreen() {
   const navigate = useNavigate();
   const location = useLocation();
+  const { tr } = useI18n();
   const from = (location.state as any)?.from?.pathname || '/';
 
   const [username, setUsername] = useState('');
@@ -18,7 +21,7 @@ export function LoginScreen() {
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (!username.trim() || !password) {
-      setError('Please enter your username and password.');
+      setError(tr('Please enter your username and password.', 'Masukkan username dan kata sandi Anda.'));
       return;
     }
 
@@ -29,7 +32,7 @@ export function LoginScreen() {
       await loginUser(username.trim(), password);
       navigate(from, { replace: true });
     } catch (err: any) {
-      const msg = err?.message || 'Authentication failed. Please verify your credentials.';
+      const msg = err?.message || tr('Authentication failed. Please verify your credentials.', 'Autentikasi gagal. Periksa kembali kredensial Anda.');
       setError(msg);
     } finally {
       setLoading(false);
@@ -38,6 +41,9 @@ export function LoginScreen() {
 
   return (
     <div className="login-page">
+      <div className="login-lang-corner">
+        <LangSwitch />
+      </div>
       <div className="login-card">
         {/* Header */}
         <div className="login-card__header">
@@ -45,11 +51,14 @@ export function LoginScreen() {
             <LogoMark size={44} />
             <div className="login-card__title-box">
               <h1 className="login-card__title">AEGIS CLOUD DEFENSE</h1>
-              <span className="login-card__badge">Enterprise Observability</span>
+              <span className="login-card__badge">{tr('Enterprise Observability', 'Observabilitas Pertahanan Siber')}</span>
             </div>
           </div>
           <p className="login-card__subtitle">
-            Next-generation Linux security observability, threat intelligence & autonomous incident investigation
+            {tr(
+              'Next-generation Linux security observability, threat intelligence & autonomous incident investigation',
+              'Observabilitas keamanan Linux, intelijen ancaman & investigasi insiden otonom generasi terbaru',
+            )}
           </p>
         </div>
 
@@ -65,7 +74,7 @@ export function LoginScreen() {
         <form onSubmit={handleSubmit} className="login-form">
           <div className="login-field">
             <label className="login-field__label" htmlFor="username">
-              Username or ID
+              {tr('Username or ID', 'Username atau ID')}
             </label>
             <div className="login-field__control">
               <User className="login-field__icon" aria-hidden />
@@ -73,7 +82,7 @@ export function LoginScreen() {
                 id="username"
                 type="text"
                 className="login-field__input"
-                placeholder="Enter username or operator ID"
+                placeholder={tr('Enter username or operator ID', 'Masukkan username atau ID operator')}
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 autoComplete="username"
@@ -85,7 +94,7 @@ export function LoginScreen() {
 
           <div className="login-field">
             <label className="login-field__label" htmlFor="password">
-              Password
+              {tr('Password', 'Kata Sandi')}
             </label>
             <div className="login-field__control">
               <Lock className="login-field__icon" aria-hidden />
@@ -118,10 +127,10 @@ export function LoginScreen() {
             disabled={loading}
           >
             {loading ? (
-              <span className="login-submit-btn__spinner">Authenticating...</span>
+              <span className="login-submit-btn__spinner">{tr('Authenticating...', 'Memverifikasi...')}</span>
             ) : (
               <>
-                <span>Sign In to Console</span>
+                <span>{tr('Sign In to Console', 'Masuk ke Konsol')}</span>
                 <ArrowRight size={18} />
               </>
             )}
@@ -131,7 +140,7 @@ export function LoginScreen() {
         {/* Security Footer Notice */}
         <div className="login-card__footer">
           <Shield size={14} className="login-card__footer-icon" />
-          <span>256-BIT ENCRYPTION • ZERO-TRUST ARCHITECTURE • ALL SESSIONS AUDITED</span>
+          <span>{tr('256-BIT ENCRYPTION • ZERO-TRUST ARCHITECTURE • ALL SESSIONS AUDITED', 'ENKRIPSI 256-BIT • ARSITEKTUR ZERO-TRUST • SEMUA SESI DIAUDIT')}</span>
         </div>
       </div>
     </div>

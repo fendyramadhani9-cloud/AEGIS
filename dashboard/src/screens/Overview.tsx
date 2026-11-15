@@ -9,11 +9,13 @@ import type { AgentStatus } from '../data/types';
 import { useQuery } from '../lib/hooks';
 import { agentStatusMeta, evidenceStatusMeta, reportStatusMeta } from '../lib/status';
 import { useTimeFormat } from '../lib/time';
+import { useI18n } from '../lib/i18n';
 
 const DAY = 24 * 3600_000;
 
 export function OverviewScreen() {
   const { when, date } = useTimeFormat();
+  const { tr } = useI18n();
   const q = useQuery(async () => {
     const [hosts, alerts, findings, gaps, evidence, reports, system, pipelineHealth, guardian, aiRoles] = await Promise.all([
       api.hosts(),
@@ -31,7 +33,7 @@ export function OverviewScreen() {
   });
 
   return (
-    <Screen title="Overview">
+    <Screen title={tr('Overview', 'Ringkasan')}>
       <QueryView
         query={q}
         loading={
@@ -70,10 +72,7 @@ export function OverviewScreen() {
               a.investigationStatus !== 'resolved' &&
               a.investigationStatus !== 'false_positive',
           );
-          const cisFindings = findings.filter((f) => f.checkId.startsWith('CIS-'));
-          const stigFindings = findings.filter((f) => f.checkId.startsWith('STIG-'));
-          const cisPass = cisFindings.filter((f) => f.status === 'pass').length;
-          const stigPass = stigFindings.filter((f) => f.status === 'pass').length;
+          const warnCount = findings.filter((f) => f.status === 'warning').length;
           const totalPass = findings.filter((f) => f.status === 'pass').length;
 
           const siagaLevel =
@@ -81,18 +80,27 @@ export function OverviewScreen() {
               ? {
                   code: 'SIAGA I · KRITIS',
                   color: 'var(--status-critical-fg)',
-                  desc: `${critHighAlerts.length} active Critical/High incident(s) require immediate operator investigation.`,
+                  desc: tr(
+                    `${critHighAlerts.length} active Critical/High incident(s) require immediate operator investigation.`,
+                    `${critHighAlerts.length} insiden Kritis/Tinggi aktif memerlukan investigasi operator segera.`,
+                  ),
                 }
               : failed.length > 0 || recentAlerts.length > 0
                 ? {
                     code: 'SIAGA II · WASPADA',
                     color: 'var(--status-warning-fg)',
-                    desc: `${failed.length} non-compliant CIS/DISA-STIG posture control(s) detected across monitored nodes.`,
+                    desc: tr(
+                      `${failed.length} non-compliant CIS/DISA-STIG posture control(s) detected across monitored nodes.`,
+                      `${failed.length} kontrol postur CIS/DISA-STIG tidak patuh terdeteksi pada node terpantau.`,
+                    ),
                   }
                 : {
                     code: 'SIAGA III · TERKENDALI',
                     color: 'var(--status-healthy-fg)',
-                    desc: 'All monitored nodes online with zero active incidents and compliant security baseline.',
+                    desc: tr(
+                      'All monitored nodes online with zero active incidents and compliant security baseline.',
+                      'Semua node terpantau online dengan nol insiden aktif dan baseline keamanan patuh.',
+                    ),
                   };
 
           return (
@@ -121,22 +129,22 @@ export function OverviewScreen() {
                 <p className="fleet__foot">
                   {latest ? (
                     <>
-                      Last data received <strong>{when(latest.lastDataAt)}</strong> from{' '}
-                      <span className="mono">{latest.hostname}</span> · {hosts.length} hosts
+                      {tr('Last data received', 'Data terakhir diterima')} <strong>{when(latest.lastDataAt)}</strong> {tr('from', 'dari')}{' '}
+                      <span className="mono">{latest.hostname}</span> · {hosts.length} host
                     </>
                   ) : (
-                    'No data received from any host yet'
+                    tr('No data received from any host yet', 'Belum ada data yang diterima dari host mana pun')
                   )}
                 </p>
               </section>
 
               {/* --- Defense Cyber Readiness / Tingkat Siaga Siber Card --- */}
-              <section className="section" aria-label="Defense Cyber Readiness Posture">
+              <section className="section" aria-label={tr('Defense Cyber Readiness Posture', 'Postur Kesiapan Pertahanan Siber')}>
                 <div className="provenance-card">
                   <div className="provenance-header">
                     <div className="provenance-title">
                       <ShieldCheck className="provenance-icon" aria-hidden />
-                      <span>Status Kesiapan Siber (Defense Cyber Readiness · CIS & DISA STIG)</span>
+                      <span>{tr('Cyber Readiness Status', 'Status Kesiapan Siber')}</span>
                     </div>
                     <Tag>
                       <strong style={{ color: siagaLevel.color }}>{siagaLevel.code}</strong>
@@ -147,32 +155,32 @@ export function OverviewScreen() {
                   </p>
                   <div className="provenance-grid">
                     <div className="provenance-item">
-                      <span className="provenance-label">CIS Ubuntu Benchmark</span>
+                      <span className="provenance-label">{tr('Posture Compliance', 'Kepatuhan Postur')}</span>
                       <span className="provenance-value mono">
-                        {cisPass}/{cisFindings.length} Controls Compliant
-                      </span>
-                    </div>
-                    <div className="provenance-item">
-                      <span className="provenance-label">DISA STIG Military Baseline</span>
-                      <span className="provenance-value mono">
-                        {stigPass}/{stigFindings.length} Controls Compliant
-                      </span>
-                    </div>
-                    <div className="provenance-item">
-                      <span className="provenance-label">Overall Posture Score</span>
-                      <span className="provenance-value mono">
-                        {totalPass}/{findings.length} Passing (
+                        {totalPass}/{findings.length} {tr('Passing', 'Lulus')} (
                         {Math.round((totalPass / Math.max(1, findings.length)) * 100)}%)
                       </span>
                     </div>
                     <div className="provenance-item">
-                      <span className="provenance-label">AI Orchestration</span>
+                      <span className="provenance-label">{tr('Findings Summary', 'Ringkasan Temuan')}</span>
                       <span className="provenance-value mono">
+                        {failed.length} {tr('Failed', 'Gagal')} · {warnCount} {tr('Warn', 'Peringatan')}
+                      </span>
+                    </div>
+                    <div className="provenance-item">
+                      <span className="provenance-label">{tr('Active Alerts (24h)', 'Peringatan Aktif (24j)')}</span>
+                      <span className="provenance-value mono">
+                        {recentAlerts.length} {tr('Alert(s)', 'Peringatan')}
+                      </span>
+                    </div>
+                    <div className="provenance-item">
+                      <span className="provenance-label">{tr('AI Orchestration', 'Orkestrasi AI')}</span>
+                      <span className="provenance-value mono" style={{ whiteSpace: 'nowrap' }}>
                         {(() => {
                           const configured = (aiRoles ?? []).filter((r) => r.configured);
                           return configured.length > 0
-                            ? `${configured.length}-Key Active (${configured.map((r) => r.keySlot).join(' · ')})`
-                            : 'Deterministic Mode (0 AI Keys)';
+                            ? `${configured.length}-${tr('Key Active', 'Kunci Aktif')} (${configured[0].keySlot}–${configured[configured.length - 1].keySlot})`
+                            : tr('Deterministic (0 Keys)', 'Deterministik (0 Kunci)');
                         })()}
                       </span>
                     </div>
@@ -181,7 +189,7 @@ export function OverviewScreen() {
                       if (!telHost?.metrics) return null;
                       return (
                         <div className="provenance-item">
-                          <span className="provenance-label">Host Telemetry ({telHost.hostname})</span>
+                          <span className="provenance-label">{tr('Host Telemetry', 'Telemetri Host')} ({telHost.hostname})</span>
                           <span className="provenance-value mono">
                             CPU {telHost.metrics.cpuPercent.toFixed(1)}% · RAM {telHost.metrics.ramPercent.toFixed(1)}% ({(telHost.metrics.ramUsedMb / 1024).toFixed(1)} GB) · Disk {telHost.metrics.diskPercent.toFixed(0)}% · ↓{telHost.metrics.netRxMbps.toFixed(2)}/↑{telHost.metrics.netTxMbps.toFixed(2)} Mbps
                           </span>
@@ -208,8 +216,8 @@ export function OverviewScreen() {
                 <div className="desktop-grid-2__main">
                   {/* --- Alerts --- */}
                   <Section
-                    title={`RM alerts · last 24 h (${recentAlerts.length})`}
-                    action={<SectionLink to="/detections">All detections</SectionLink>}
+                    title={tr(`RM alerts · last 24 h (${recentAlerts.length})`, `Peringatan RM · 24 jam terakhir (${recentAlerts.length})`)}
+                    action={<SectionLink to="/detections">{tr('All detections', 'Semua deteksi')}</SectionLink>}
                   >
                     {recentAlerts.length ? (
                       <Group>
@@ -221,8 +229,11 @@ export function OverviewScreen() {
                       <Group>
                         <Row
                           leading={<ShieldCheck className="muted-icon" aria-hidden />}
-                          title="No alerts in the last 24 hours"
-                          subtitle="Only patterns covered by active rules, on collected sources, can raise alerts."
+                          title={tr('No alerts in the last 24 hours', 'Tidak ada peringatan dalam 24 jam terakhir')}
+                          subtitle={tr(
+                            'Only patterns covered by active rules, on collected sources, can raise alerts.',
+                            'Hanya pola yang tercakup aturan aktif pada sumber terkumpul yang dapat memicu peringatan.',
+                          )}
                         />
                       </Group>
                     )}
@@ -230,8 +241,8 @@ export function OverviewScreen() {
 
                   {/* --- SC findings --- */}
                   <Section
-                    title={`Failed SC checks (${failed.length})`}
-                    action={<SectionLink to="/detections?tab=checks">All checks</SectionLink>}
+                    title={tr(`Failed SC checks (${failed.length})`, `Pemeriksaan SC gagal (${failed.length})`)}
+                    action={<SectionLink to="/detections?tab=checks">{tr('All checks', 'Semua pemeriksaan')}</SectionLink>}
                   >
                     {failed.length ? (
                       <Group>
@@ -241,13 +252,19 @@ export function OverviewScreen() {
                       </Group>
                     ) : (
                       <Group>
-                        <Row title="No failed checks" subtitle="Based on the last completed Security Checker runs." />
+                        <Row
+                          title={tr('No failed checks', 'Tidak ada pemeriksaan gagal')}
+                          subtitle={tr('Based on the last completed Security Checker runs.', 'Berdasarkan eksekusi Security Checker terakhir.')}
+                        />
                       </Group>
                     )}
                     {notChecked > 0 && (
                       <p className="section__note">
-                        <CircleAlert aria-hidden /> {notChecked} check{notChecked > 1 ? 's' : ''} could not run — result
-                        unknown.
+                        <CircleAlert aria-hidden />{' '}
+                        {tr(
+                          `${notChecked} check${notChecked > 1 ? 's' : ''} could not run — result unknown.`,
+                          `${notChecked} pemeriksaan tidak dapat dijalankan — hasil tidak diketahui.`,
+                        )}
                       </p>
                     )}
                   </Section>
@@ -255,12 +272,12 @@ export function OverviewScreen() {
 
                 <div className="desktop-grid-2__side">
                   {/* --- Pipeline Health --- */}
-                  <Section title="Pipeline Health & Telemetry Streams">
+                  <Section title={tr('Pipeline Health & Telemetry Streams', 'Kesehatan Pipeline & Aliran Telemetri')}>
                     <PipelineHealthWidget health={pipelineHealth} />
                   </Section>
 
                   {/* --- Data coverage --- */}
-                  <Section title={`Data coverage · open gaps (${gaps.length})`}>
+                  <Section title={tr(`Data coverage · open gaps (${gaps.length})`, `Cakupan data · celah terbuka (${gaps.length})`)}>
                     {gaps.length ? (
                       <Group>
                         {gaps.map((g) => (
@@ -269,37 +286,40 @@ export function OverviewScreen() {
                       </Group>
                     ) : (
                       <Group>
-                        <Row title="No open telemetry gaps" subtitle="All configured sources are being read." />
+                        <Row
+                          title={tr('No open telemetry gaps', 'Tidak ada celah telemetri terbuka')}
+                          subtitle={tr('All configured sources are being read.', 'Semua sumber terkonfigurasi sedang dibaca.')}
+                        />
                       </Group>
                     )}
                   </Section>
 
                   {/* --- Investigate / report entry points --- */}
-                  <Section title="Investigate & Reports">
+                  <Section title={tr('Investigate & Reports', 'Investigasi & Laporan')}>
                     <div className="split-actions">
                       <LinkButton to="/timeline" icon={ListTree} block>
-                        Timeline
+                        {tr('Timeline', 'Linimasa')}
                       </LinkButton>
                       <LinkButton to="/reports" icon={FileText} block>
-                        Reports
+                        {tr('Reports', 'Laporan')}
                       </LinkButton>
                     </div>
                     <Group>
                       <Row
                         to="/evidence"
                         leading={<Radio className={active.length ? 'brand-icon' : 'muted-icon'} aria-hidden />}
-                        title="Emergency Evidence Mode"
+                        title={tr('Emergency Evidence Mode', 'Mode Bukti Darurat')}
                         subtitle={
                           active.length ? (
                             <Badge meta={evidenceStatusMeta.active} size="sm" variant="plain" />
                           ) : (
-                            <span>Not active</span>
+                            <span>{tr('Not active', 'Tidak aktif')}</span>
                           )
                         }
                         meta={
                           active.length
-                            ? `On ${active.map((s) => hostName(s.hostId)).join(', ')}`
-                            : 'Time-limited extra collection for an investigation'
+                            ? `${tr('On', 'Pada')} ${active.map((s) => hostName(s.hostId)).join(', ')}`
+                            : tr('Time-limited extra collection for an investigation', 'Pengumpulan ekstra berbatas waktu untuk investigasi')
                         }
                       />
                       {latestReport && (
@@ -316,8 +336,8 @@ export function OverviewScreen() {
                           }
                           meta={
                             latestReport.type === 'daily'
-                              ? `Period ${date(latestReport.periodStart)}`
-                              : `Hosts: ${latestReport.hostIds.map(hostName).join(', ')}`
+                              ? `${tr('Period', 'Periode')} ${date(latestReport.periodStart)}`
+                              : `Host: ${latestReport.hostIds.map(hostName).join(', ')}`
                           }
                         />
                       )}
@@ -326,15 +346,21 @@ export function OverviewScreen() {
 
                   {guardian && (
                     <Section
-                      title="Self-Defense & AI Guardrail (AEGIS4)"
-                      action={<Tag>{guardian.integrity?.status === 'verified' ? 'Integrity Verified' : 'Check Alert'}</Tag>}
+                      title={tr('Self-Defense & AI Guardrail (AEGIS4)', 'Pertahanan Mandiri & Guardrail AI (AEGIS4)')}
+                      action={<Tag>{guardian.integrity?.status === 'verified' ? tr('Integrity Verified', 'Integritas Terverifikasi') : tr('Check Alert', 'Periksa Peringatan')}</Tag>}
                     >
                       <Group>
                         <Row
                           leading={<ShieldCheck className="text-healthy" aria-hidden />}
-                          title="User-Space Sandboxed · Zero Kernel Hooks"
-                          subtitle={`RW confined to internal quarantine · ${guardian.stats.injections_blocked} prompt injections blocked · ${guardian.stats.outputs_guarded} outputs guarded`}
-                          meta={`Scanned: ${guardian.stats.total_scanned} · Mode: Event-Triggered (0-Token Idle)`}
+                          title={tr('User-Space Sandboxed · Zero Kernel Hooks', 'Sandbox User-Space · Nol Hook Kernel')}
+                          subtitle={tr(
+                            `RW confined to internal quarantine · ${guardian.stats.injections_blocked} prompt injections blocked · ${guardian.stats.outputs_guarded} outputs guarded`,
+                            `RW terbatas pada karantina internal · ${guardian.stats.injections_blocked} injeksi prompt diblokir · ${guardian.stats.outputs_guarded} output dijaga`,
+                          )}
+                          meta={tr(
+                            `Scanned: ${guardian.stats.total_scanned} · Mode: Event-Triggered (0-Token Idle)`,
+                            `Dipindai: ${guardian.stats.total_scanned} · Mode: Berbasis Event (0-Token Idle)`,
+                          )}
                         />
                       </Group>
                     </Section>
@@ -343,8 +369,10 @@ export function OverviewScreen() {
                   <p className="honesty">
                     <Info aria-hidden />
                     <span>
-                      No alert does not mean a host is secure. AEGIS reports what its checks and rules can observe on
-                      collected sources. It does not block traffic or change hosts.
+                      {tr(
+                        'No alert does not mean a host is secure. AEGIS reports what its checks and rules can observe on collected sources. It does not block traffic or change hosts.',
+                        'Tidak adanya peringatan bukan berarti host aman. AEGIS melaporkan apa yang dapat diamati oleh pemeriksaan dan aturannya pada sumber yang terkumpul, tanpa memblokir lalu lintas atau mengubah host.',
+                      )}
                     </span>
                   </p>
                 </div>

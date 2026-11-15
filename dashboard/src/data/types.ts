@@ -73,6 +73,34 @@ export type SourceId = 'ssh-auth' | 'nginx-access' | 'nginx-error' | 'auditd' | 
 
 export type SourceStatus = 'collecting' | 'gap' | 'error' | 'not_configured';
 
+export interface DatabaseStorageStats {
+  databaseSizeBytes: number;
+  totalIncidents: number;
+  resolvedIncidents: number;
+  totalSecurityRuns: number;
+  totalSecurityFindings: number;
+  resolvedSecurityFindings: number;
+  totalAuditLogs: number;
+  oldestRecordDate?: string | null;
+  newestRecordDate?: string | null;
+}
+
+export interface PurgeDataResult {
+  policy: string;
+  cutoffDate: string;
+  targetScope: string;
+  dryRun: boolean;
+  purgedIncidents: number;
+  purgedAlerts: number;
+  purgedFindings: number;
+  purgedRuns: number;
+  purgedAuditLogs: number;
+  vacuumed: boolean;
+  databaseSizeBytesBefore: number;
+  databaseSizeBytesAfter: number;
+}
+
+
 export interface LogSource {
   id: SourceId;
   path: string;
@@ -168,7 +196,7 @@ export interface Alert {
   ai: AiAnalysis;
 }
 
-export type FindingStatus = 'fail' | 'pass' | 'warning' | 'not_applicable' | 'error' | 'not_checked';
+export type FindingStatus = 'fail' | 'pass' | 'warning' | 'not_applicable' | 'error' | 'not_checked' | 'resolved';
 
 /** Security Checker result (read-only host check). */
 export interface Finding {
@@ -192,6 +220,9 @@ export interface Finding {
   evidenceSummary?: string;
   remediationReference?: string;
   indicators: string[];
+  resolvedAt?: ISODate;
+  resolutionNotes?: string;
+  resolvedBy?: string;
   /** What this check can and cannot see. */
   limits: string;
   ai: AiAnalysis;
@@ -550,3 +581,49 @@ export interface AIHealthStatus {
 }
 
 
+
+export type RemediationMode = 'read_only' | 'approval' | 'auto_risk_accepted';
+
+export interface RemediationPolicy {
+  mode: RemediationMode;
+  risk_accepted: boolean;
+  updated_by: string;
+  updated_at: string;
+}
+
+export interface RemediationProposal {
+  playbook_id: string;
+  agent_slot: 'AEGIS1' | 'AEGIS2';
+  title_en: string;
+  title_id: string;
+  command: string;
+  rollback_command: string;
+  anti_lockout_safe: boolean;
+  anti_lockout_reason_en: string;
+  anti_lockout_reason_id: string;
+  service_impact_en: string;
+  service_impact_id: string;
+  host_id: string;
+}
+
+export interface RemediationExecution {
+  id: string;
+  target_type: 'alert' | 'finding';
+  target_id: string;
+  playbook_id: string;
+  agent_slot: string;
+  command: string;
+  rollback_command: string;
+  status: 'executed' | 'rolled_back' | 'blocked_guardrail';
+  executed_by: string;
+  executed_at: string;
+  rolled_back_at: string | null;
+  risk_accepted: boolean;
+  output: string;
+}
+
+export interface RemediationProposalsBundle {
+  policy: RemediationPolicy;
+  proposals: RemediationProposal[];
+  executions: RemediationExecution[];
+}

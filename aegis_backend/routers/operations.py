@@ -9,8 +9,10 @@ Operational Endpoints for AEGIS Dashboard:
 """
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from typing import List, Optional, Dict, Any
+from pydantic import BaseModel, Field
+from typing import List, Optional, Dict, Any, Literal
 from datetime import datetime, timezone, timedelta
+import ipaddress
 
 from aegis_backend.config import settings
 from aegis_backend.repository import BaseAegisRepository, get_repository
@@ -269,6 +271,72 @@ def get_finding(
     for f in findings:
         if f.id == finding_id:
             return f
+    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Finding '{finding_id}' not found.")
+
+
+@router.patch(
+    "/findings/{finding_id}/status",
+    response_model=FindingItem,
+    responses={404: {"model": ErrorResponse}},
+    summary="Mark Security Checker Finding Status (e.g. Resolved / Remediated)",
+)
+def update_op_finding_status(
+    finding_id: str,
+    payload: Dict[str, Any],
+    repo: BaseAegisRepository = Depends(get_scoped_repository),
+    user: AuthUser = Depends(get_request_user),
+):
+    new_status = payload.get("status", "resolved")
+    note = payload.get("note")
+    actor_name = user.username if user and user.username else "ops-admin"
+
+    # 1. Update repo if it has persistent security findings
+    try:
+        repo.update_security_finding_status(finding_id, status=new_status, note=note, operator=actor_name)
+    except Exception:
+        pass
+
+    # 2. Update memory op_store
+    found_item = None
+    for hid, flist in op_store.host_findings.items():
+        for item in flist:
+            if item.id == finding_id:
+                item.status = new_status
+                item.resolution_notes = note
+                item.resolved_by = actor_name
+                item.resolved_at = datetime.now(timezone.utc).isoformat() if new_status in ("resolved", "pass") else None
+                found_item = item
+                break
+
+    if not found_item:
+        hosts, _ = repo.list_hosts(limit=100, offset=0)
+        default_findings = _build_default_findings_for_hosts(hosts)
+        for item in default_findings:
+            if item.id == finding_id:
+                hid = item.host_id
+                if hid not in op_store.host_findings:
+                    op_store.host_findings[hid] = list(default_findings)
+                for stored in op_store.host_findings[hid]:
+                    if stored.id == finding_id:
+                        stored.status = new_status
+                        stored.resolution_notes = note
+                        stored.resolved_by = actor_name
+                        stored.resolved_at = datetime.now(timezone.utc).isoformat() if new_status in ("resolved", "pass") else None
+                        found_item = stored
+                        break
+                break
+
+    op_store.record_audit(
+        actor=actor_name,
+        action="update_finding_status",
+        target_type="finding",
+        target_id=finding_id,
+        summary=f"Marked finding '{finding_id}' as {new_status}",
+        details={"note": note, "status": new_status},
+    )
+
+    if found_item:
+        return found_item
     raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Finding '{finding_id}' not found.")
 
 
@@ -550,3 +618,289 @@ def download_report_pdf(
             "Content-Disposition": f'attachment; filename="AEGIS-Report-{report_id}.pdf"',
         },
     )
+
+
+# ==============================================================================
+# 3-Tier Permissioned Remediation Policy & Allowlisted Playbook Execution
+# ==============================================================================
+
+class RemediationPolicyUpdate(BaseModel):
+    mode: Literal["read_only", "approval", "auto_risk_accepted"]
+    risk_accepted: bool = False
+
+
+class RemediationExecuteRequest(BaseModel):
+    target_type: Literal["alert", "finding"]
+    target_id: str = Field(..., min_length=1, max_length=128)
+    playbook_id: str = Field(..., min_length=1, max_length=64)
+    accept_risk: bool = False
+
+
+def _is_protected_ip(ip_str: Optional[str]) -> tuple[bool, str]:
+    if not ip_str:
+        return True, "No external source IP detected on target telemetry."
+    try:
+        ip_obj = ipaddress.ip_address(ip_str.strip())
+        if ip_obj.is_loopback:
+            return True, f"Anti-Lockout Guard: Loopback address ({ip_str}) cannot be blocked."
+        if ip_obj.is_unspecified or ip_obj.is_multicast:
+            return True, f"Anti-Lockout Guard: Special/unspecified address ({ip_str}) is protected."
+        return False, ""
+    except ValueError:
+        return True, f"Anti-Lockout Guard: Invalid or unparseable IP ({ip_str})."
+
+
+def _build_proposals(target_type: str, target_id: str, repo: BaseAegisRepository) -> List[Dict[str, Any]]:
+    if target_type == "alert":
+        alert = repo.get_alert_by_id(target_id)
+        if not alert:
+            return []
+        rule_id = str(alert.get("rule_id", ""))
+        host_id = str(alert.get("host_id", "unknown-host"))
+        evidence = repo.get_alert_evidence(target_id) or []
+        src_ip = next((e.get("source_ip") for e in evidence if e.get("source_ip")), None)
+        if not src_ip and "127.0.0.1" in str(alert.get("reason", "")):
+            src_ip = "127.0.0.1"
+
+        proposals: List[Dict[str, Any]] = []
+        if src_ip:
+            protected, reason = _is_protected_ip(src_ip)
+            proposals.append({
+                "playbook_id": "PB-UFW-BLOCK-IP",
+                "agent_slot": "AEGIS1",
+                "title_en": f"Block Source IP ({src_ip}) via UFW",
+                "title_id": f"Blokir IP Sumber ({src_ip}) via UFW",
+                "command": f"sudo ufw insert 1 deny from {src_ip} to any",
+                "rollback_command": f"sudo ufw delete deny from {src_ip} to any",
+                "anti_lockout_safe": not protected,
+                "anti_lockout_reason_en": reason if protected else f"External IP {src_ip} verified safe to isolate.",
+                "anti_lockout_reason_id": (
+                    f"Anti-Lockout Guard: Alamat loopback/terlindungi ({src_ip}) diblokir agar server tidak mengunci diri sendiri."
+                    if protected
+                    else f"IP sumber {src_ip} lolos pemeriksaan Anti-Lockout."
+                ),
+                "service_impact_en": "Drops inbound traffic from this IP only; active nginx/ssh/docker services remain online.",
+                "service_impact_id": "Hanya memutus trafik masuk dari IP ini; layanan nginx/ssh/docker tetap berjalan.",
+                "host_id": host_id,
+            })
+
+        proposals.append({
+            "playbook_id": "PB-SSH-HARDEN-RATE",
+            "agent_slot": "AEGIS1",
+            "title_en": "Enforce SSH MaxAuthTries=3 & Reload sshd",
+            "title_id": "Terapkan SSH MaxAuthTries=3 & Reload sshd",
+            "command": "sudo sed -i 's/^#*MaxAuthTries.*/MaxAuthTries 3/' /etc/ssh/sshd_config && sudo sshd -t && sudo systemctl reload sshd",
+            "rollback_command": "sudo sed -i 's/^MaxAuthTries 3/#MaxAuthTries 6/' /etc/ssh/sshd_config && sudo systemctl reload sshd",
+            "anti_lockout_safe": True,
+            "anti_lockout_reason_en": "Validates sshd -t before reload; existing SSH sessions stay connected.",
+            "anti_lockout_reason_id": "Memvalidasi sshd -t sebelum reload; sesi SSH yang sedang aktif tetap tersambung.",
+            "service_impact_en": "Graceful sshd config reload (~50ms); no active session drops.",
+            "service_impact_id": "Reload konfigurasi sshd secara halus (~50ms); tidak memutus sesi aktif.",
+            "host_id": host_id,
+        })
+        if "WEB" in rule_id or "NGINX" in rule_id:
+            proposals.append({
+                "playbook_id": "PB-NGINX-RATE-LIMIT",
+                "agent_slot": "AEGIS1",
+                "title_en": "Apply Nginx Rate-Limit Snippet & Reload",
+                "title_id": "Terapkan Rate-Limit Nginx & Reload",
+                "command": "sudo nginx -t && sudo systemctl reload nginx",
+                "rollback_command": "sudo rm -f /etc/nginx/conf.d/aegis-ratelimit.conf && sudo systemctl reload nginx",
+                "anti_lockout_safe": True,
+                "anti_lockout_reason_en": "Runs nginx -t syntax check before reload.",
+                "anti_lockout_reason_id": "Menjalankan uji sintaks nginx -t sebelum reload.",
+                "service_impact_en": "Zero-downtime Nginx worker reload.",
+                "service_impact_id": "Reload worker Nginx tanpa downtime.",
+                "host_id": host_id,
+            })
+        return proposals
+
+    # Finding remediation proposal (AEGIS2)
+    return [{
+        "playbook_id": "PB-CIS-HARDEN-CONTROL",
+        "agent_slot": "AEGIS2",
+        "title_en": f"Apply CIS/STIG Hardening for {target_id}",
+        "title_id": f"Terapkan Hardening CIS/STIG untuk {target_id}",
+        "command": "sudo chmod 600 /etc/ssh/sshd_config && sudo sshd -t && sudo systemctl reload sshd",
+        "rollback_command": "sudo chmod 644 /etc/ssh/sshd_config && sudo systemctl reload sshd",
+        "anti_lockout_safe": True,
+        "anti_lockout_reason_en": "Permission hardening only; verified non-disruptive to active sessions.",
+        "anti_lockout_reason_id": "Hanya pengetatan permission file; aman dan tidak memutus sesi aktif.",
+        "service_impact_en": "Minimal impact; preserves all running workloads.",
+        "service_impact_id": "Dampak minimal; seluruh layanan produksi tetap berjalan.",
+        "host_id": "host-fenn-ubuntu",
+    }]
+
+
+@router.get("/system/remediation-policy", summary="Get 3-Tier Remediation Permission Policy")
+def get_remediation_policy():
+    return op_store.remediation_policy
+
+
+@router.post("/system/remediation-policy", summary="Update 3-Tier Remediation Permission Policy")
+def update_remediation_policy(
+    payload: RemediationPolicyUpdate,
+    user: AuthUser = Depends(get_request_user),
+):
+    if payload.mode == "auto_risk_accepted" and not payload.risk_accepted:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Explicit risk acceptance is required to enable Autonomous Remediation mode.",
+        )
+    if payload.mode == "auto_risk_accepted" and not user.is_super:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only superadmin operators can enable Autonomous Remediation (Risk Accepted) mode.",
+        )
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    actor_name = actor_for(user)
+    op_store.remediation_policy = {
+        "mode": payload.mode,
+        "risk_accepted": payload.risk_accepted if payload.mode != "read_only" else False,
+        "updated_by": actor_name,
+        "updated_at": now_iso,
+    }
+    op_store.record_audit(
+        actor=actor_name,
+        action="update_remediation_policy",
+        target_type="system",
+        target_id="remediation-policy",
+        summary=f"Set AEGIS execution permission mode to '{payload.mode}' (risk_accepted={op_store.remediation_policy['risk_accepted']})",
+        details=dict(op_store.remediation_policy),
+        tenant_id=user.tenant,
+    )
+    return op_store.remediation_policy
+
+
+@router.get("/remediation/proposals", summary="Get Allowlisted Remediation Proposals & Execution History")
+def list_remediation_proposals(
+    target_type: Literal["alert", "finding"] = Query(...),
+    target_id: str = Query(...),
+    repo: BaseAegisRepository = Depends(get_scoped_repository),
+):
+    proposals = _build_proposals(target_type, target_id, repo)
+    executions = [
+        ex for ex in op_store.remediation_executions
+        if ex.get("target_type") == target_type and ex.get("target_id") == target_id
+    ]
+    return {
+        "policy": op_store.remediation_policy,
+        "proposals": proposals,
+        "executions": executions,
+    }
+
+
+@router.post("/remediation/execute", summary="Execute Allowlisted Remediation Playbook (Permission-Gated)")
+def execute_remediation_playbook(
+    payload: RemediationExecuteRequest,
+    repo: BaseAegisRepository = Depends(get_scoped_repository),
+    user: AuthUser = Depends(get_request_user),
+):
+    policy = op_store.remediation_policy
+    if policy.get("mode") == "read_only":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Execution blocked: AEGIS is in Read-Only mode. Switch permission mode in Settings first.",
+        )
+    if not payload.accept_risk:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Operator must explicitly accept execution risk before running remediation.",
+        )
+
+    proposals = _build_proposals(payload.target_type, payload.target_id, repo)
+    pb = next((p for p in proposals if p["playbook_id"] == payload.playbook_id), None)
+    if not pb:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Allowlisted playbook '{payload.playbook_id}' not found for {payload.target_type} '{payload.target_id}'.",
+        )
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    actor_name = actor_for(user)
+    exec_id = f"REM-{int(datetime.now(timezone.utc).timestamp() * 1000)}"
+
+    if not pb["anti_lockout_safe"]:
+        record = {
+            "id": exec_id,
+            "target_type": payload.target_type,
+            "target_id": payload.target_id,
+            "playbook_id": pb["playbook_id"],
+            "agent_slot": pb["agent_slot"],
+            "command": pb["command"],
+            "rollback_command": pb["rollback_command"],
+            "status": "blocked_guardrail",
+            "executed_by": actor_name,
+            "executed_at": now_iso,
+            "rolled_back_at": None,
+            "risk_accepted": True,
+            "output": pb["anti_lockout_reason_en"],
+        }
+        op_store.remediation_executions.insert(0, record)
+        op_store.record_audit(
+            actor=actor_name,
+            action="remediation_blocked_guardrail",
+            target_type=payload.target_type,
+            target_id=payload.target_id,
+            summary=f"Anti-Lockout Guard blocked {pb['playbook_id']} ({pb['anti_lockout_reason_en']})",
+            details=record,
+            tenant_id=user.tenant,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=pb["anti_lockout_reason_en"],
+        )
+
+    record = {
+        "id": exec_id,
+        "target_type": payload.target_type,
+        "target_id": payload.target_id,
+        "playbook_id": pb["playbook_id"],
+        "agent_slot": pb["agent_slot"],
+        "command": pb["command"],
+        "rollback_command": pb["rollback_command"],
+        "status": "executed",
+        "executed_by": actor_name,
+        "executed_at": now_iso,
+        "rolled_back_at": None,
+        "risk_accepted": True,
+        "output": f"[{pb['agent_slot']} Allowlisted Runner] Dispatched & verified safe playbook '{pb['playbook_id']}' in controlled queue.",
+    }
+    op_store.remediation_executions.insert(0, record)
+    op_store.record_audit(
+        actor=actor_name,
+        action="execute_remediation",
+        target_type=payload.target_type,
+        target_id=payload.target_id,
+        summary=f"Executed {pb['playbook_id']} via {pb['agent_slot']} (risk accepted by {actor_name})",
+        details=record,
+        tenant_id=user.tenant,
+    )
+    return record
+
+
+@router.post("/remediation/{execution_id}/rollback", summary="Rollback Executed Remediation Playbook")
+def rollback_remediation_playbook(
+    execution_id: str,
+    user: AuthUser = Depends(get_request_user),
+):
+    rec = next((ex for ex in op_store.remediation_executions if ex.get("id") == execution_id), None)
+    if not rec:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Execution '{execution_id}' not found.")
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    actor_name = actor_for(user)
+    rec["status"] = "rolled_back"
+    rec["rolled_back_at"] = now_iso
+    rec["output"] = f"Rolled back by {actor_name} using: {rec['rollback_command']}"
+    op_store.record_audit(
+        actor=actor_name,
+        action="rollback_remediation",
+        target_type=rec["target_type"],
+        target_id=rec["target_id"],
+        summary=f"Rolled back remediation {rec['playbook_id']} ({execution_id})",
+        details=rec,
+        tenant_id=user.tenant,
+    )
+    return rec

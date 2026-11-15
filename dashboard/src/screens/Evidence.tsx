@@ -12,6 +12,7 @@ import type { Alert, EvidenceSession, Host } from '../data/types';
 import { useNow, useQuery } from '../lib/hooks';
 import { evidenceStatusMeta } from '../lib/status';
 import { countdown, duration, useTimeFormat } from '../lib/time';
+import { useI18n } from '../lib/i18n';
 
 export function EvidenceScreen() {
   const [params, setParams] = useSearchParams();
@@ -19,6 +20,7 @@ export function EvidenceScreen() {
   const [stopTarget, setStopTarget] = useState<EvidenceSession | null>(null);
   const toast = useToast();
   const { dateTime } = useTimeFormat();
+  const { tr } = useI18n();
 
   const q = useQuery(async () => {
     const [sessions, hosts, alerts, options, auditLogs] = await Promise.all([
@@ -38,10 +40,12 @@ export function EvidenceScreen() {
   };
 
   return (
-    <Screen title="Evidence Mode" back="/">
+    <Screen title={tr('Evidence Mode', 'Mode Bukti')} back="/">
       <PageIntro>
-        Temporarily collects additional, pre-configured data from one host to support an investigation. It ends
-        automatically.
+        {tr(
+          'Temporarily collects additional, pre-configured data from one host to support an investigation. It ends automatically.',
+          'Mengumpulkan data tambahan yang telah dikonfigurasi sementara dari satu host untuk mendukung investigasi, dan berhenti otomatis.',
+        )}
       </PageIntro>
 
       <QueryView query={q} loading={<SkeletonBlock height={220} />}>

@@ -424,6 +424,13 @@ class OperationalStateStore:
             )
         ]
         self.reports: List[ReportItem] = []
+        self.remediation_policy: Dict[str, Any] = {
+            "mode": "read_only",
+            "risk_accepted": False,
+            "updated_by": "system",
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }
+        self.remediation_executions: List[Dict[str, Any]] = []
         self.load_snapshot()
 
     def save_snapshot(self) -> None:
@@ -439,6 +446,8 @@ class OperationalStateStore:
                 "host_findings": {
                     hid: [f.model_dump() for f in flist] for hid, flist in self.host_findings.items()
                 },
+                "remediation_policy": self.remediation_policy,
+                "remediation_executions": self.remediation_executions[:200],
             }
             tmp_file = self.state_file.with_suffix(".tmp")
             tmp_file.write_text(json.dumps(payload, indent=2), encoding="utf-8")
@@ -472,6 +481,10 @@ class OperationalStateStore:
                     for hid, flist in data["host_findings"].items()
                     if isinstance(flist, list)
                 }
+            if isinstance(data.get("remediation_policy"), dict):
+                self.remediation_policy.update(data["remediation_policy"])
+            if isinstance(data.get("remediation_executions"), list):
+                self.remediation_executions = data["remediation_executions"]
         except Exception as e:
             logger.debug(f"Skipping operational state snapshot load: {e}")
 
@@ -599,6 +612,7 @@ def run_alert_ai_analysis(
     alert: Dict[str, Any],
     evidence_items: List[Dict[str, Any]],
     repo: Optional[BaseAegisRepository] = None,
+    lang: str = "en",
 ) -> AiAnalysisResponse:
     """
     Executes AI-assisted RM analysis on a deterministic alert and its supporting evidence.
@@ -731,12 +745,20 @@ def run_alert_ai_analysis(
             key_slot=primary_slot,
             generated_at=datetime.now(timezone.utc).isoformat(),
             summary=(
-                f"Alert '{alert.get('title')}' (Rule {rule_id}) was deterministically triggered on host '{host_id}'. "
+                f"Peringatan '{alert.get('title')}' (Aturan {rule_id}) terpicu secara deterministik pada host '{host_id}'. "
+                f"Alasan pemicu: {alert.get('reason')} "
+                f"Berkorelasi dengan {len(evidence_items)} event telemetri pendukung. {meta.get('rationale')}"
+                if lang == "id"
+                else f"Alert '{alert.get('title')}' (Rule {rule_id}) was deterministically triggered on host '{host_id}'. "
                 f"Trigger reason: {alert.get('reason')} "
                 f"Correlated {len(evidence_items)} supporting telemetry event(s). {meta.get('rationale')}"
             ),
             evidence_refs=evidence_refs,
-            uncertainty="Grounded deterministic synthesis (external LLM provider unreachable or rate-limited). Only collected host logs were evaluated.",
+            uncertainty=(
+                "Sintesis deterministik terverifikasi (penyedia LLM eksternal tidak terjangkau atau terkena batas kuota). Hanya log host yang terkumpul yang dievaluasi."
+                if lang == "id"
+                else "Grounded deterministic synthesis (external LLM provider unreachable or rate-limited). Only collected host logs were evaluated."
+            ),
             next_steps=meta.get("investigation_cmds", [])[:3],
         )
 
@@ -790,6 +812,11 @@ def generate_handoff_document(
     host: Optional[Dict[str, Any]],
     evidence_items: List[Dict[str, Any]],
     gaps: List[TelemetryGapItem],
+    posture_findings: Optional[List[Dict[str, Any]]] = None,
+    related_alerts: Optional[List[Dict[str, Any]]] = None,
+    related_incidents: Optional[List[Dict[str, Any]]] = None,
+    host_metrics: Optional[Dict[str, Any]] = None,
+    lang: str = "en",
 ) -> HandoffDocumentResponse:
     """
     Main Product Differentiator (PRD §4):
@@ -864,15 +891,211 @@ def generate_handoff_document(
     else:
         evidence_md_lines.append(f"- Trigger summary recorded in alert: `{reason}`")
 
+    # Derive observed log sources & runtime stack strictly from host/alert records
+    raw_sources = (host or {}).get("log_sources") or []
+    source_lines: List[str] = []
+    observed_services: List[str] = ["OpenSSH (`sshd`)", "Sudo / PAM", "Systemd Journal"]
+    active_source_ids = set()
+    for src in raw_sources:
+        sid = src.get("source_id") or src.get("sourceId") or "unknown"
+        st = src.get("status") or "unknown"
+        fpath = src.get("file_path") or src.get("filePath") or "N/A"
+        active_source_ids.add(sid)
+        source_lines.append(f"- `{sid}` (`{st}`) &rarr; `{fpath}`")
+        if sid in ("nginx-access", "nginx-error") and st == "collecting":
+            if "Nginx Web Server (`nginx`)" not in observed_services:
+                observed_services.append("Nginx Web Server (`nginx`)")
+        if sid == "auditd" and st == "collecting":
+            if "Linux Audit Daemon (`auditd`)" not in observed_services:
+                observed_services.append("Linux Audit Daemon (`auditd`)")
+
+    safe_related_alerts = [a for a in (related_alerts or [alert]) if isinstance(a, dict)]
+    if any("CONTAINER" in str(a.get("rule_id", "")) for a in safe_related_alerts) or "CONTAINER" in rule_id:
+        observed_services.append("Container Runtime (Docker / containerd)")
+    if any("K8S" in str(a.get("rule_id", "")) for a in safe_related_alerts) or "K8S" in rule_id:
+        observed_services.append("Kubernetes Control/Node Runtime (`kubelet`)")
+
+    sources_md = "\n".join(source_lines) if source_lines else "- No per-source metadata stored on host record; verify active units via `systemctl`."
+
+    metrics_str = "Not reported in live ring-buffer (check host directly with `top` / `free -h` / `df -h`)"
+    if host_metrics:
+        cpu = host_metrics.get("cpu_percent")
+        ram = host_metrics.get("ram_percent")
+        ram_mb = host_metrics.get("ram_used_mb")
+        disk = host_metrics.get("disk_percent")
+        rx = host_metrics.get("net_rx_mbps")
+        tx = host_metrics.get("net_tx_mbps")
+        parts = []
+        if cpu is not None:
+            parts.append(f"CPU {float(cpu):.1f}%")
+        if ram is not None:
+            ram_txt = f"RAM {float(ram):.1f}%"
+            if ram_mb is not None:
+                ram_txt += f" ({float(ram_mb)/1024:.2f} GB)"
+            parts.append(ram_txt)
+        if disk is not None:
+            parts.append(f"Disk {float(disk):.0f}%")
+        if rx is not None and tx is not None:
+            parts.append(f"Net ↓{float(rx):.2f}/↑{float(tx):.2f} Mbps")
+        if parts:
+            metrics_str = " · ".join(parts)
+
+    # Active CIS posture weaknesses on this host
+    weaknesses = [
+        f for f in (posture_findings or [])
+        if str(f.get("status", "")).lower() in ("fail", "warning")
+    ]
+    if weaknesses:
+        posture_lines = []
+        for f in weaknesses[:12]:
+            cid = f.get("check_id", "CHK")
+            sev = str(f.get("severity", "medium")).upper()
+            st = str(f.get("status", "fail")).upper()
+            cname = f.get("check_name") or f.get("title") or cid
+            actual = f.get("actual_value") or "N/A"
+            posture_lines.append(f"- **[{st} · {sev}] `{cid}` — {cname}**: observed `{actual}`")
+        posture_md = "\n".join(posture_lines)
+    else:
+        posture_md = "- No `FAIL` or `WARNING` CIS posture findings recorded for this host in current store."
+
+    # Related alerts & correlated incidents on same host
+    other_alerts = [a for a in (related_alerts or []) if a.get("id") != alert_id][:6]
+    if other_alerts:
+        rel_alert_lines = [
+            f"- `{a.get('id')}` | `{a.get('detected_at')}` | **{str(a.get('severity','')).upper()}** | `{a.get('rule_id')}` — {a.get('title')}"
+            for a in other_alerts
+        ]
+        rel_alerts_md = "\n".join(rel_alert_lines)
+    else:
+        rel_alerts_md = "- No other recent alerts recorded on this host."
+
+    if related_incidents:
+        inc_lines = [
+            f"- `{inc.get('id')}` | Status: `{inc.get('status')}` | Risk: `{inc.get('risk_score', 0)}/100 ({str(inc.get('risk_level','')).upper()})` — {inc.get('title')}"
+            for inc in related_incidents[:4]
+        ]
+        rel_inc_md = "\n".join(inc_lines)
+    else:
+        rel_inc_md = "- No correlated multi-alert incident linked yet."
+
+    discovery_cmds = [
+        "systemctl list-units --type=service --state=running --no-pager",
+        "ss -tulpn",
+        "docker ps -a 2>/dev/null || echo 'docker_not_running'",
+        "nginx -t 2>/dev/null || echo 'nginx_not_installed'",
+    ]
+    all_inv_cmds = discovery_cmds + [c for c in investigation_steps if c not in discovery_cmds]
+
     facts_md = "\n".join(f"- [FACT] {f}" for f in confirmed_facts)
     hypotheses_md = "\n".join(f"- [HYPOTHESIS - UNVERIFIED] {h}" for h in unverified_hypotheses)
     missing_md = "\n".join(f"- [MISSING/UNKNOWN] {m}" for m in missing_telemetry)
-    inv_md = "\n".join(f"{i+1}. `{cmd}`" for i, cmd in enumerate(investigation_steps))
+    inv_md = "\n".join(f"{i+1}. `{cmd}`" for i, cmd in enumerate(all_inv_cmds))
     rem_md = "\n".join(f"{i+1}. {step}" for i, step in enumerate(remediation_plan))
     rollback_md = "\n".join(f"- {step}" for step in rollback_instructions)
     verify_md = "\n".join(f"{i+1}. {step}" for i, step in enumerate(verification_instructions))
 
-    markdown = f"""# AEGIS AI Investigation & Remediation Handoff Prompt
+    if lang == "id":
+        markdown = f"""# Prompt Handoff Investigasi & Remediasi AI AEGIS
+
+> **DOKUMEN HANDOFF AGEN AI PORTABEL**
+> Dihasilkan oleh **AEGIS Linux Security Monitoring Platform** pada `{now_iso}`.
+> Anda adalah Asisten AI Keamanan & Rekayasa Sistem yang membantu engineer manusia menginvestigasi dan memulihkan insiden keamanan server Linux secara aman.
+
+---
+
+## 1. Aturan Operasi Wajib bagi Agen AI Penerima
+1. **INVESTIGASI SEBELUM MENGUSULKAN PERUBAHAN**: Jangan menganggap hipotesis sebagai fakta. Jalankan atau minta engineer menjalankan perintah penemuan lingkungan & investigasi read-only terlebih dahulu.
+2. **TANPA REMEDIASI OTONOM**: Jangan pernah menjalankan perintah destruktif, pemblokiran firewall, penghentian layanan, atau penimpaan konfigurasi tanpa persetujuan eksplisit dari engineer manusia.
+3. **JAGA KEUTUHAN BUKTI**: Jangan menghapus log, memotong riwayat perintah, atau mematikan proses sebelum kondisi forensik volatil dicatat.
+4. **HORMATI BEBAN KERJA HOST**: Verifikasi layanan yang berjalan (`nginx`, `docker`, unit `systemd`, socket yang aktif) sebelum mengusulkan restart layanan atau perubahan firewall.
+5. **JELASKAN DAMPAK & ROLLBACK**: Setiap perubahan yang diusulkan wajib disertai analisis dampak layanan dan perintah rollback yang teruji.
+
+---
+
+## 2. Konteks Host, Beban Kerja & Telemetri
+| Properti | Nilai |
+| :--- | :--- |
+| **Host ID** | `{host_id}` |
+| **Hostname** | `{hostname}` |
+| **Alamat IP** | `{ip_addr}` |
+| **Sistem Operasi** | `{os_name}` |
+| **Status Agen AEGIS** | `{agent_status}` (v`{agent_ver}`) |
+| **Metrik Host Langsung** | {metrics_str} |
+| **Layanan Teramati (Dari Telemetri Aktif)** | {", ".join(observed_services)} |
+| **Catatan Stack Belum Terpantau** | Daemon yang tidak dipantau (mis. database, worker aplikasi, container tanpa hook log) wajib ditemukan via perintah read-only di Bagian 7. |
+
+### 2.1 Sumber Log Terpantau pada `{hostname}`
+{sources_md}
+
+---
+
+## 3. Peringatan Terpicu & Konteks Aturan Deterministik
+- **Alert ID**: `{alert_id}`
+- **Judul**: {title}
+- **Aturan Terpicu**: `{rule_id}` (Versi `{rule_ver}`)
+- **Pemetaan MITRE ATT&CK**: `{meta['mitre_id']}` — {meta['mitre_name']}
+- **Severity Tetap (Imutabel)**: `{severity.upper()}`
+- **Terdeteksi Pada (UTC)**: `{detected_at}`
+- **Kondisi Aturan**: `{meta['condition']}`
+- **Alasan Pemicu**: {reason}
+
+---
+
+## 4. Korelasi Postur Keamanan Host & Deteksi Terkait
+
+### 4.1 Kelemahan Postur CIS Terbuka (`FAIL` / `WARNING`)
+{posture_md}
+
+### 4.2 Insiden Berkorelasi pada `{hostname}`
+{rel_inc_md}
+
+### 4.3 Peringatan Terbaru Lainnya pada `{hostname}`
+{rel_alerts_md}
+
+---
+
+## 5. Bukti Telemetri Pendukung (Tersanitasi)
+{chr(10).join(evidence_md_lines)}
+
+---
+
+## 6. Pemisahan Epistemik: Fakta Terkonfirmasi vs. Hipotesis Belum Terverifikasi
+
+### 6.1 Fakta Terkonfirmasi (Terverifikasi oleh Telemetri Deterministik)
+{facts_md}
+
+### 6.2 Hipotesis Belum Terverifikasi (Memerlukan Investigasi)
+{hypotheses_md}
+
+### 6.3 Telemetri Hilang & Batas Visibilitas
+{missing_md}
+
+---
+
+## 7. Perintah Penemuan & Investigasi Read-Only Langkah demi Langkah
+Instruksikan engineer (atau jalankan dalam mode read-only bila diizinkan) untuk memetakan layanan aktif (`nginx`, `docker`, port terbuka) serta mengumpulkan verifikasi forensik sebelum mengubah file apa pun:
+{inv_md}
+
+---
+
+## 8. Rencana Remediasi Aman & Dampak Layanan
+### Langkah Remediasi yang Diusulkan (Memerlukan Persetujuan Engineer)
+{rem_md}
+
+### Analisis Dampak Layanan
+- {service_impact}
+
+### Instruksi Rollback
+{rollback_md}
+
+---
+
+## 9. Instruksi Verifikasi Pemulihan Pasca-Remediasi
+Setelah engineer menerapkan remediasi, verifikasi pemulihan menggunakan pemeriksaan berikut:
+{verify_md}
+"""
+    else:
+        markdown = f"""# AEGIS AI Investigation & Remediation Handoff Prompt
 
 > **PORTABLE AI AGENT HANDOFF DOCUMENT**
 > Generated by **AEGIS Linux Security Monitoring Platform** at `{now_iso}`.
@@ -881,14 +1104,15 @@ def generate_handoff_document(
 ---
 
 ## 1. Mandatory Operating Rules for Receiving AI Agent
-1. **INVESTIGATE BEFORE PROPOSING CHANGES**: Do not assume hypotheses are facts. Run or ask the engineer to run the read-only investigation commands first.
+1. **INVESTIGATE BEFORE PROPOSING CHANGES**: Do not assume hypotheses are facts. Run or ask the engineer to run the read-only environment discovery and investigation commands first.
 2. **NO AUTONOMOUS REMEDIATION**: Never execute destructive commands, firewall lockouts, service terminations, or configuration overwrites without explicit human engineer approval.
 3. **PRESERVE EVIDENCE**: Do not clear logs, truncate command history, or kill processes before capturing volatile forensic state.
-4. **EXPLAIN IMPACT & ROLLBACK**: Every proposed change must include service impact analysis and a tested rollback command.
+4. **RESPECT HOST WORKLOADS**: Verify running services (`nginx`, `docker`, `systemd` units, listening sockets) before proposing firewall or service restarts.
+5. **EXPLAIN IMPACT & ROLLBACK**: Every proposed change must include service impact analysis and a tested rollback command.
 
 ---
 
-## 2. Host & Environment Context
+## 2. Host, Workload & Telemetry Context
 | Property | Value |
 | :--- | :--- |
 | **Host ID** | `{host_id}` |
@@ -896,7 +1120,12 @@ def generate_handoff_document(
 | **IP Address** | `{ip_addr}` |
 | **Operating System** | `{os_name}` |
 | **AEGIS Agent Status** | `{agent_status}` (v`{agent_ver}`) |
-| **Monitored Services** | OpenSSH (`sshd`), Sudo/PAM, Systemd Journal |
+| **Live Host Metrics** | {metrics_str} |
+| **Observed Services (From Active Telemetry)** | {", ".join(observed_services)} |
+| **Unobserved Stack Note** | Unmonitored daemons (e.g., databases, app workers, containers without log hooks) must be discovered via Section 7 read-only commands. |
+
+### 2.1 Monitored Log Sources on `{hostname}`
+{sources_md}
 
 ---
 
@@ -912,31 +1141,44 @@ def generate_handoff_document(
 
 ---
 
-## 4. Supporting Telemetry Evidence (Sanitized)
+## 4. Correlated Host Security Posture & Adjacent Detections
+
+### 4.1 Open CIS Posture Weaknesses (`FAIL` / `WARNING`)
+{posture_md}
+
+### 4.2 Correlated Incidents on `{hostname}`
+{rel_inc_md}
+
+### 4.3 Other Recent Alerts on `{hostname}`
+{rel_alerts_md}
+
+---
+
+## 5. Supporting Telemetry Evidence (Sanitized)
 {chr(10).join(evidence_md_lines)}
 
 ---
 
-## 5. Epistemic Separation: Confirmed Facts vs. Unverified Hypotheses
+## 6. Epistemic Separation: Confirmed Facts vs. Unverified Hypotheses
 
-### 5.1 Confirmed Facts (Verified by Deterministic Telemetry)
+### 6.1 Confirmed Facts (Verified by Deterministic Telemetry)
 {facts_md}
 
-### 5.2 Unverified Hypotheses (Require Investigation)
+### 6.2 Unverified Hypotheses (Require Investigation)
 {hypotheses_md}
 
-### 5.3 Missing Telemetry & Visibility Boundaries
+### 6.3 Missing Telemetry & Visibility Boundaries
 {missing_md}
 
 ---
 
-## 6. Step-by-Step Read-Only Investigation Instructions
-Instruct the engineer (or execute in read-only mode if authorized) to gather the following verification outputs before altering any file:
+## 7. Step-by-Step Read-Only Discovery & Investigation Commands
+Instruct the engineer (or execute in read-only mode if authorized) to map running services (`nginx`, `docker`, listening ports) and gather forensic verification outputs before altering any file:
 {inv_md}
 
 ---
 
-## 7. Safe Remediation Plan & Service Impact
+## 8. Safe Remediation Plan & Service Impact
 ### Proposed Remediation Steps (Requires Engineer Approval)
 {rem_md}
 
@@ -948,7 +1190,7 @@ Instruct the engineer (or execute in read-only mode if authorized) to gather the
 
 ---
 
-## 8. Post-Remediation Recovery Verification Instructions
+## 9. Post-Remediation Recovery Verification Instructions
 After the engineer applies remediation, verify recovery using these checks:
 {verify_md}
 """
@@ -1950,7 +2192,7 @@ class IncidentService:
             return None
         return IncidentItem.model_validate(updated)
 
-    def analyze_incident(self, incident_id: str, force: bool = False) -> Optional[AIAnalysisItem]:
+    def analyze_incident(self, incident_id: str, force: bool = False, lang: str = "en") -> Optional[AIAnalysisItem]:
         """Executes AI security analysis on the incident and persists the findings."""
         incident_data = self.repo.get_incident_by_id(incident_id)
         if not incident_data:
@@ -1998,7 +2240,7 @@ class IncidentService:
         )
 
         # Call AI Provider
-        analysis_result = self.ai_provider.analyze_incident(context)
+        analysis_result = self.ai_provider.analyze_incident(context, lang=lang)
 
         # Enforce Risk Engine Single Source of Truth
         # AI providers must NEVER overwrite the deterministic risk score

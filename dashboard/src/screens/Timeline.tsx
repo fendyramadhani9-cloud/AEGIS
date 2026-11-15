@@ -10,6 +10,7 @@ import type { TimelineItem } from '../data/types';
 import { useQuery } from '../lib/hooks';
 import { severityMeta, sourceLabel } from '../lib/status';
 import { useTimeFormat } from '../lib/time';
+import { useI18n } from '../lib/i18n';
 
 type Range = '6' | '24' | '168';
 type Order = 'asc' | 'desc';
@@ -22,6 +23,7 @@ export function TimelineScreen() {
   const focus = params.get('focus');
   const [searchQuery, setSearchQuery] = useState('');
   const { time, dayKey, dayLabel, tzLabel } = useTimeFormat();
+  const { tr } = useI18n();
 
   const set = (patch: Record<string, string | null>) => {
     const next = new URLSearchParams(params);
@@ -48,7 +50,7 @@ export function TimelineScreen() {
 
   return (
     <Screen
-      title="Timeline"
+      title={tr('Timeline', 'Linimasa')}
       actions={
         <button
           type="button"

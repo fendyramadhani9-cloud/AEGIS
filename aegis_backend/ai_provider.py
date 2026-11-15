@@ -568,7 +568,7 @@ class BaseAIProvider(ABC):
     """Abstract contract for security analysis providers."""
 
     @abstractmethod
-    def analyze_incident(self, context: IncidentContext) -> AIAnalysisItem:
+    def analyze_incident(self, context: IncidentContext, lang: str = "en") -> AIAnalysisItem:
         pass
 
     @abstractmethod
@@ -592,7 +592,7 @@ class MockAIProvider(BaseAIProvider):
             "message": "Offline deterministic mock provider active.",
         }
 
-    def analyze_incident(self, context: IncidentContext) -> AIAnalysisItem:
+    def analyze_incident(self, context: IncidentContext, lang: str = "en") -> AIAnalysisItem:
         analysis_id = f"ANL-{context.incident_id}-{int(datetime.now(timezone.utc).timestamp())}"
         evidence_ids = sorted(list(context.allowed_evidence_ids))
 
@@ -857,7 +857,7 @@ class GeminiProvider(BaseAIProvider):
                 "message": f"Connection error: {self._sanitize_error(str(e))}",
             }
 
-    def analyze_incident(self, context: IncidentContext) -> AIAnalysisItem:
+    def analyze_incident(self, context: IncidentContext, lang: str = "en") -> AIAnalysisItem:
         key = self._get_active_key()
         if not key:
             return NullAIProvider().analyze_incident(context)
@@ -898,6 +898,16 @@ class GeminiProvider(BaseAIProvider):
             '  "containment_recommendations": ["Step 1", "Step 2"]\n'
             "}"
         )
+        if lang == "id":
+            system_prompt += (
+                "\nLANGUAGE REQUIREMENT: Write all narrative JSON field values "
+                "(threat_classification, executive_summary, attack_scenario, facts[].fact, "
+                "inferences[].statement/rationale, hypotheses[].statement/investigation_step, "
+                "unknowns[].data_gap/impact, timeline[].description, confidence_reason, "
+                "impact_assessment, recommended_actions[].action, containment_recommendations[]) "
+                "in natural, professional Indonesian cybersecurity terminology (Bahasa Indonesia). "
+                "Keep technical identifiers, hostnames, file paths, rule IDs, MITRE IDs, and CLI commands exact."
+            )
 
         user_content = json.dumps(context.to_dict())
 
@@ -1154,7 +1164,7 @@ class OpenAICompatibleProvider(BaseAIProvider):
             "message": f"Configured for endpoint {self.base_url}.",
         }
 
-    def analyze_incident(self, context: IncidentContext) -> AIAnalysisItem:
+    def analyze_incident(self, context: IncidentContext, lang: str = "en") -> AIAnalysisItem:
         if not self.api_key:
             return NullAIProvider().analyze_incident(context)
 
@@ -1171,6 +1181,11 @@ class OpenAICompatibleProvider(BaseAIProvider):
             "3. If source is loopback (127.0.0.1), identify as local-origin activity, NEVER an external adversary.\n"
             "4. Follow 4-tier taxonomy: facts, inferences, hypotheses, unknowns.\n"
         )
+        if lang == "id":
+            system_prompt += (
+                "5. LANGUAGE REQUIREMENT: Write all narrative values in professional Bahasa Indonesia "
+                "while keeping technical identifiers, rule IDs, MITRE IDs, and CLI commands exact.\n"
+            )
         user_content = json.dumps(context.to_dict())
         payload = {
             "model": self.model_name,
@@ -1268,7 +1283,7 @@ class NullAIProvider(BaseAIProvider):
             "message": "No AI provider configured. Set AEGIS_LLM_PROVIDER and AEGIS_LLM_API_KEY in .env.",
         }
 
-    def analyze_incident(self, context: IncidentContext) -> AIAnalysisItem:
+    def analyze_incident(self, context: IncidentContext, lang: str = "en") -> AIAnalysisItem:
         now_iso = datetime.now(timezone.utc).isoformat()
         return AIAnalysisItem(
             analysis_id=f"ANL-UNAVAIL-{context.incident_id}",

@@ -24,10 +24,12 @@ import type { IncidentStatus } from '../data/types';
 import { useQuery } from '../lib/hooks';
 import { incidentStatusMeta, severityMeta, sourceLabel } from '../lib/status';
 import { useTimeFormat } from '../lib/time';
+import { useI18n } from '../lib/i18n';
 
 export function IncidentDetailScreen() {
   const { id = '' } = useParams();
   const { dateTime, when } = useTimeFormat();
+  const { tr } = useI18n();
 
   const [analyzing, setAnalyzing] = useState(false);
   const [updatingStatus, setUpdatingStatus] = useState(false);
@@ -96,7 +98,7 @@ export function IncidentDetailScreen() {
   };
 
   return (
-    <Screen title="Incident Details" back="/incidents">
+    <Screen title={tr('Incident Details', 'Detail Insiden')} back="/incidents">
       {notice && (
         <div style={{ marginBottom: '16px' }}>
           <Notice

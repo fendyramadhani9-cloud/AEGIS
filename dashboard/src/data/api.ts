@@ -8,6 +8,19 @@
  * For UI testing and design review, 'sample', 'loading', 'empty',
  * and 'error' preview states can be selected in Settings.
  */
+function getActiveLang(): 'id' | 'en' {
+  try {
+    const raw = localStorage.getItem('aegis.prefs');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed?.lang === 'en' || parsed?.lang === 'id') return parsed.lang;
+    }
+  } catch {
+    // ignore storage parse error
+  }
+  return 'id';
+}
+
 import {
   allowedEvidenceTypes,
   evidenceDurationOptions,
@@ -29,6 +42,7 @@ import type {
   Alert,
   AlertContext,
   Confidence,
+  DatabaseStorageStats,
   EvidenceSession,
   Finding,
   FindingStatus,
@@ -40,7 +54,12 @@ import type {
   NormalizedEvent,
   OperatorAuditLog,
   PipelineSourceHealth,
+  PurgeDataResult,
   RecoveryVerification,
+  RemediationExecution,
+  RemediationMode,
+  RemediationPolicy,
+  RemediationProposalsBundle,
   Report,
   ReportType,
   SecurityCheckRun,
@@ -565,6 +584,8 @@ function mapBackendFinding(f: BackendFindingItem): Finding {
     not_applicable: 'not_applicable',
     error: 'error',
     not_checked: 'not_checked',
+    resolved: 'resolved',
+    remediated: 'resolved',
   };
   const status = statusMap[f.status?.toLowerCase()] || (f.status as FindingStatus) || 'fail';
   const validSeverities: Severity[] = ['critical', 'high', 'medium', 'low', 'info'];
@@ -623,6 +644,9 @@ function mapBackendFinding(f: BackendFindingItem): Finding {
     remediationReference: f.cis_reference || f.mitre_reference || undefined,
     indicators: indicators.length > 0 ? indicators : [f.actual_value || 'No indicators collected'],
     limits: f.limits || 'Read-only check executed locally on host.',
+    resolvedAt: (f as any).resolved_at || undefined,
+    resolutionNotes: (f as any).resolution_notes || undefined,
+    resolvedBy: (f as any).resolved_by || undefined,
     ai: aiObj,
   };
 }
@@ -724,6 +748,25 @@ const byTimeDesc = <T>(get: (x: T) => string) => (a: T, b: T) => get(b).localeCo
 
 /* ---------------- api queries ---------------- */
 export const api = {
+  remediationPolicy: async (): Promise<RemediationPolicy> => {
+    try {
+      return await requestBackend<RemediationPolicy>('/api/system/remediation-policy');
+    } catch {
+      return {
+        mode: 'read_only',
+        risk_accepted: false,
+        updated_by: 'system',
+        updated_at: new Date().toISOString(),
+      };
+    }
+  },
+
+  remediationProposals: async (targetType: 'alert' | 'finding', targetId: string): Promise<RemediationProposalsBundle> => {
+    return requestBackend<RemediationProposalsBundle>(
+      `/api/remediation/proposals?target_type=${encodeURIComponent(targetType)}&target_id=${encodeURIComponent(targetId)}`,
+    );
+  },
+
   // Live health checks
   health: async () => {
     return requestBackend<{ status: string; service: string; environment: string; version: string }>('/api/health');
@@ -901,6 +944,84 @@ export const api = {
       }
       return null;
     }
+  },
+
+  storageStats: async (): Promise<DatabaseStorageStats> => {
+    if (previewState === 'loading') return new Promise(() => {});
+    if (previewState === 'error') throw new ApiError('Simulated error state');
+    if (previewState === 'sample') {
+      return {
+        databaseSizeBytes: 307200,
+        totalIncidents: 12,
+        resolvedIncidents: 8,
+        totalSecurityRuns: 5,
+        totalSecurityFindings: 24,
+        resolvedSecurityFindings: 6,
+        totalAuditLogs: db.auditLogs.length,
+        oldestRecordDate: new Date(Date.now() - 30 * 86400000).toISOString(),
+        newestRecordDate: new Date().toISOString(),
+      };
+    }
+    const raw = await requestBackend<any>('/api/system/storage-stats');
+    return {
+      databaseSizeBytes: raw.database_size_bytes ?? 0,
+      totalIncidents: raw.total_incidents ?? 0,
+      resolvedIncidents: raw.resolved_incidents ?? 0,
+      totalSecurityRuns: raw.total_security_runs ?? 0,
+      totalSecurityFindings: raw.total_security_findings ?? 0,
+      resolvedSecurityFindings: raw.resolved_security_findings ?? 0,
+      totalAuditLogs: raw.total_audit_logs ?? 0,
+      oldestRecordDate: raw.oldest_record_date,
+      newestRecordDate: raw.newest_record_date,
+    };
+  },
+
+  purgeRetention: async (options: {
+    policy: '7d' | '30d' | '90d' | '365d' | 'custom';
+    customCutoffDate?: string;
+    targetScope?: 'all' | 'resolved_only' | 'incidents' | 'findings';
+    dryRun?: boolean;
+  }): Promise<PurgeDataResult> => {
+    if (previewState === 'sample') {
+      await wait(600);
+      return {
+        policy: options.policy,
+        cutoffDate: options.customCutoffDate || new Date().toISOString(),
+        targetScope: options.targetScope || 'all',
+        dryRun: !!options.dryRun,
+        purgedIncidents: 4,
+        purgedAlerts: 0,
+        purgedFindings: 2,
+        purgedRuns: 1,
+        purgedAuditLogs: 5,
+        vacuumed: !options.dryRun,
+        databaseSizeBytesBefore: 307200,
+        databaseSizeBytesAfter: options.dryRun ? 307200 : 204800,
+      };
+    }
+    const raw = await requestBackend<any>('/api/system/retention/purge', {
+      method: 'POST',
+      body: JSON.stringify({
+        policy: options.policy,
+        custom_cutoff_date: options.customCutoffDate,
+        target_scope: options.targetScope || 'all',
+        dry_run: !!options.dryRun,
+      }),
+    });
+    return {
+      policy: raw.policy,
+      cutoffDate: raw.cutoff_date,
+      targetScope: raw.target_scope,
+      dryRun: raw.dry_run,
+      purgedIncidents: raw.purged_incidents ?? 0,
+      purgedAlerts: raw.purged_alerts ?? 0,
+      purgedFindings: raw.purged_findings ?? 0,
+      purgedRuns: raw.purged_runs ?? 0,
+      purgedAuditLogs: raw.purged_audit_logs ?? 0,
+      vacuumed: raw.vacuumed ?? false,
+      databaseSizeBytesBefore: raw.database_size_bytes_before ?? 0,
+      databaseSizeBytesAfter: raw.database_size_bytes_after ?? 0,
+    };
   },
 
   securitySummary: async (hostId?: string): Promise<SecuritySummary> => {
@@ -1697,7 +1818,7 @@ export const api = {
       service_impact: string;
       rollback_instructions: string[];
       verification_instructions: string[];
-    }>(`/api/alerts/${encodeURIComponent(alertId)}/handoff`);
+    }>(`/api/alerts/${encodeURIComponent(alertId)}/handoff?lang=${getActiveLang()}`);
 
     return {
       alertId: raw.alert_id,
@@ -2010,7 +2131,7 @@ export const api = {
   },
 
   analyzeIncident: async (id: string, force = false): Promise<AIAnalysisRecord> => {
-    const res = await requestBackend<any>(`/api/incidents/${encodeURIComponent(id)}/analyze`, {
+    const res = await requestBackend<any>(`/api/incidents/${encodeURIComponent(id)}/analyze?lang=${getActiveLang()}`, {
       method: 'POST',
       body: JSON.stringify({ force }),
     });
@@ -2073,6 +2194,43 @@ export const api = {
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export const actions = {
+  async updateRemediationPolicy(mode: RemediationMode, riskAccepted: boolean): Promise<RemediationPolicy> {
+    const res = await requestBackend<RemediationPolicy>('/api/system/remediation-policy', {
+      method: 'POST',
+      body: JSON.stringify({ mode, risk_accepted: riskAccepted }),
+    });
+    bump();
+    return res;
+  },
+
+  async executeRemediation(
+    targetType: 'alert' | 'finding',
+    targetId: string,
+    playbookId: string,
+    acceptRisk: boolean,
+  ): Promise<RemediationExecution> {
+    const res = await requestBackend<RemediationExecution>('/api/remediation/execute', {
+      method: 'POST',
+      body: JSON.stringify({
+        target_type: targetType,
+        target_id: targetId,
+        playbook_id: playbookId,
+        accept_risk: acceptRisk,
+      }),
+    });
+    bump();
+    return res;
+  },
+
+  async rollbackRemediation(executionId: string): Promise<RemediationExecution> {
+    const res = await requestBackend<RemediationExecution>(
+      `/api/remediation/${encodeURIComponent(executionId)}/rollback`,
+      { method: 'POST' },
+    );
+    bump();
+    return res;
+  },
+
   async requestAnalysis(kind: 'alert' | 'finding', id: string) {
     if (previewState === 'sample') {
       const item = kind === 'alert' ? db.alerts.find((a) => a.id === id) : db.findings.find((f) => f.id === id);
@@ -2112,8 +2270,8 @@ export const actions = {
     try {
       const endpoint =
         kind === 'alert'
-          ? `/api/alerts/${encodeURIComponent(id)}/analyze`
-          : `/api/findings/${encodeURIComponent(id)}/analyze`;
+          ? `/api/alerts/${encodeURIComponent(id)}/analyze?lang=${getActiveLang()}&force=true`
+          : `/api/findings/${encodeURIComponent(id)}/analyze?lang=${getActiveLang()}`;
       const res = await requestBackend<{
         target_id: string;
         state: 'ready' | 'failed';
@@ -2285,6 +2443,57 @@ export const actions = {
         statusTransition: n.status_transition,
       })),
     });
+    bump();
+  },
+
+  async updateFindingStatus(input: {
+    findingId: string;
+    status: FindingStatus;
+    note?: string;
+    operator?: string;
+  }) {
+    if (previewState === 'sample') {
+      await wait(300);
+      const finding = db.findings.find((f) => f.id === input.findingId);
+      if (finding) {
+        finding.status = input.status;
+        finding.resolutionNotes = input.note;
+        finding.resolvedBy = input.operator || 'ops-admin';
+        finding.resolvedAt = input.status === 'resolved' ? new Date().toISOString() : undefined;
+      }
+      db.auditLogs.unshift({
+        id: `aud-${Date.now()}`,
+        ts: new Date().toISOString(),
+        actor: input.operator || 'ops-admin',
+        action: 'update_finding_status',
+        targetType: 'finding',
+        targetId: input.findingId,
+        summary: `Marked finding ${input.findingId} as ${input.status}`,
+        details: { status: input.status, note: input.note },
+      });
+      bump();
+      return;
+    }
+
+    try {
+      await requestBackend(`/api/security-checker/findings/${encodeURIComponent(input.findingId)}/status`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          status: input.status,
+          note: input.note,
+          operator: input.operator || 'ops-admin',
+        }),
+      });
+    } catch {
+      await requestBackend(`/api/findings/${encodeURIComponent(input.findingId)}/status`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          status: input.status,
+          note: input.note,
+          operator: input.operator || 'ops-admin',
+        }),
+      });
+    }
     bump();
   },
 

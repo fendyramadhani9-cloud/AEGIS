@@ -11,6 +11,7 @@ import type { Host, Report, ReportStatus, ReportType } from '../data/types';
 import { useQuery } from '../lib/hooks';
 import { reportStatusMeta } from '../lib/status';
 import { useTimeFormat } from '../lib/time';
+import { useI18n } from '../lib/i18n';
 
 type StatusFilter = 'all' | ReportStatus;
 
@@ -22,6 +23,7 @@ export function ReportsScreen() {
   const preselectedHost = params.get('host') || undefined;
 
   const { dateTime } = useTimeFormat();
+  const { tr } = useI18n();
   const toast = useToast();
 
   const q = useQuery(async () => {
@@ -37,7 +39,7 @@ export function ReportsScreen() {
 
   return (
     <Screen
-      title="Reports"
+      title={tr('Reports', 'Laporan')}
       actions={
         <Button
           size="sm"
@@ -45,7 +47,7 @@ export function ReportsScreen() {
           icon={FilePlus2}
           onClick={() => setParams({ new: 'daily' }, { replace: true })}
         >
-          New
+          {tr('New', 'Baru')}
         </Button>
       }
     >

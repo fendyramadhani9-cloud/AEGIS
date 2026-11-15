@@ -157,6 +157,32 @@ class BaseAegisRepository(ABC):
         pass
 
     @abstractmethod
+    def update_security_finding_status(
+        self,
+        finding_id: str,
+        status: str,
+        note: Optional[str] = None,
+        operator: str = "admin",
+    ) -> Optional[Dict[str, Any]]:
+        """Updates resolution status of a finding."""
+        pass
+
+    @abstractmethod
+    def get_database_storage_stats(self) -> Dict[str, Any]:
+        """Returns storage metrics and record counts."""
+        pass
+
+    @abstractmethod
+    def purge_retained_data(
+        self,
+        cutoff_iso: str,
+        target_scope: str = "all",
+        dry_run: bool = False,
+    ) -> Dict[str, Any]:
+        """Purges records older than cutoff date."""
+        pass
+
+    @abstractmethod
     def list_security_runs(
         self,
         limit: int = 20,
@@ -685,6 +711,49 @@ class SupabaseRepository(BaseAegisRepository):
             err_code = self._extract_postgrest_error_code(e)
             logger.debug("Supabase finding lookup unavailable (%s). Reading from persistent SQLite store.", err_code)
             return self.sqlite_store.get_security_finding_by_id(finding_id)
+
+    def update_security_finding_status(
+        self,
+        finding_id: str,
+        status: str,
+        note: Optional[str] = None,
+        operator: str = "admin",
+    ) -> Optional[Dict[str, Any]]:
+        # Update local SQLite store
+        updated = self.sqlite_store.update_security_finding_status(
+            finding_id=finding_id,
+            status=status,
+            note=note,
+            operator=operator,
+        )
+        # Attempt sync to Supabase if connected
+        try:
+            if hasattr(self, "client") and self.client:
+                now_iso = datetime.now(timezone.utc).isoformat()
+                self.client.table("security_findings").update({
+                    "status": status,
+                    "resolution_notes": note,
+                    "resolved_by": operator,
+                    "resolved_at": now_iso if status in ("resolved", "pass") else None,
+                }).eq("id", finding_id).execute()
+        except Exception as e:
+            logger.debug("Failed to mirror finding status to Supabase: %s", e)
+        return updated
+
+    def get_database_storage_stats(self) -> Dict[str, Any]:
+        return self.sqlite_store.get_database_storage_stats()
+
+    def purge_retained_data(
+        self,
+        cutoff_iso: str,
+        target_scope: str = "all",
+        dry_run: bool = False,
+    ) -> Dict[str, Any]:
+        return self.sqlite_store.purge_retained_data(
+            cutoff_iso=cutoff_iso,
+            target_scope=target_scope,
+            dry_run=dry_run,
+        )
 
     def list_security_runs(
         self,
@@ -1804,6 +1873,67 @@ class MockAegisRepository(BaseAegisRepository):
             if f["id"] == finding_id:
                 return dict(f)
         return None
+
+    def update_security_finding_status(
+        self,
+        finding_id: str,
+        status: str,
+        note: Optional[str] = None,
+        operator: str = "admin",
+    ) -> Optional[Dict[str, Any]]:
+        if self.simulate_db_error:
+            raise RuntimeError("Database error on update finding status.")
+        for f in self.security_findings:
+            if f["id"] == finding_id:
+                f["status"] = status
+                f["resolution_notes"] = note
+                f["resolved_by"] = operator
+                f["resolved_at"] = datetime.now(timezone.utc).isoformat() if status in ("resolved", "pass") else None
+                return dict(f)
+        return None
+
+    def get_database_storage_stats(self) -> Dict[str, Any]:
+        if self.simulate_db_error:
+            raise RuntimeError("Database error on storage stats.")
+        res_fnd = sum(1 for f in self.security_findings if f.get("status") in ("resolved", "pass"))
+        res_inc = sum(1 for inc in self.incidents if inc.get("status") in ("resolved", "closed", "contained"))
+        return {
+            "database_size_bytes": 1024 * 1024,
+            "total_incidents": len(self.incidents),
+            "resolved_incidents": res_inc,
+            "total_security_runs": len(self.security_runs),
+            "total_security_findings": len(self.security_findings),
+            "resolved_security_findings": res_fnd,
+            "total_audit_logs": 0,
+            "oldest_record_date": None,
+            "newest_record_date": None,
+        }
+
+    def purge_retained_data(
+        self,
+        cutoff_iso: str,
+        target_scope: str = "all",
+        dry_run: bool = False,
+    ) -> Dict[str, Any]:
+        if self.simulate_db_error:
+            raise RuntimeError("Database error on purge.")
+        before_inc = len(self.incidents)
+        before_fnd = len(self.security_findings)
+        if not dry_run:
+            if target_scope in ("all", "incidents"):
+                self.incidents = [i for i in self.incidents if i.get("created_at", "") >= cutoff_iso]
+            if target_scope in ("all", "findings"):
+                self.security_findings = [f for f in self.security_findings if f.get("created_at", "") >= cutoff_iso]
+        return {
+            "purged_incidents": before_inc - len(self.incidents),
+            "purged_alerts": 0,
+            "purged_findings": before_fnd - len(self.security_findings),
+            "purged_runs": 0,
+            "purged_audit_logs": 0,
+            "vacuumed": not dry_run,
+            "database_size_bytes_before": 1024 * 1024,
+            "database_size_bytes_after": 512 * 1024 if not dry_run else 1024 * 1024,
+        }
 
     def list_security_runs(
         self,

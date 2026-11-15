@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { useI18n } from '../lib/i18n';
 import {
   Activity,
   CheckCircle2,
@@ -34,6 +35,8 @@ import type {
   OperatorAuditLog,
   PipelineSourceHealth,
   RecoveryVerification,
+  RemediationMode,
+  RemediationProposalsBundle,
   RuleLogic,
   TelemetryGap,
 } from '../data/types';
@@ -592,6 +595,7 @@ export function AuditLogList({ logs }: { logs: OperatorAuditLog[] }) {
 /* ---------------- 8. AI Investigation & Remediation Handoff Card (PRD §4) ---------------- */
 
 export function HandoffCard({ alertId }: { alertId: string }) {
+  const { lang, tr } = useI18n();
   const [handoff, setHandoff] = useState<HandoffDocument | null>(null);
   const [loading, setLoading] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -606,6 +610,13 @@ export function HandoffCard({ alertId }: { alertId: string }) {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    if (handoff) {
+      void handleGenerate();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lang]);
 
   const handleCopy = async () => {
     if (!handoff) return;
@@ -630,28 +641,35 @@ export function HandoffCard({ alertId }: { alertId: string }) {
       <div className="provenance-header">
         <div className="provenance-title">
           <FileCode className="provenance-icon" aria-hidden />
-          <span>AI Investigation & Remediation Handoff (.md)</span>
+          <span>{tr('AI Investigation & Remediation Handoff (.md)', 'Handoff Investigasi & Remediasi AI (.md)')}</span>
         </div>
         <Button variant="primary" size="sm" onClick={handleGenerate} disabled={loading}>
-          {loading ? 'Generating…' : handoff ? 'Regenerate Handoff' : 'Generate Handoff Prompt'}
+          {loading
+            ? tr('Generating…', 'Membuat…')
+            : handoff
+              ? tr('Regenerate Handoff', 'Buat Ulang Handoff')
+              : tr('Generate Handoff Prompt', 'Buat Prompt Handoff')}
         </Button>
       </div>
 
       <p className="prose muted" style={{ fontSize: '0.82rem', marginTop: '0.35rem' }}>
-        Generates a portable, context-rich Markdown prompt separating confirmed facts from hypotheses, with read-only verification commands, service impact, and rollback instructions for external AI coding agents.
+        {tr(
+          'Generates a portable, context-rich Markdown prompt separating confirmed facts from hypotheses, with read-only verification commands, service impact, and rollback instructions for external AI coding agents.',
+          'Menghasilkan prompt Markdown portabel kaya konteks yang memisahkan fakta terkonfirmasi dari hipotesis, lengkap dengan perintah verifikasi read-only, dampak layanan, dan instruksi rollback untuk agen AI eksternal.',
+        )}
       </p>
 
       {handoff && (
         <div style={{ marginTop: '0.85rem', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
             <Button variant="secondary" size="sm" icon={copied ? ClipboardCheck : Copy} onClick={handleCopy}>
-              {copied ? 'Copied Markdown!' : 'Copy Prompt'}
+              {copied ? tr('Copied Markdown!', 'Markdown Tersalin!') : tr('Copy Prompt', 'Salin Prompt')}
             </Button>
             <Button variant="secondary" size="sm" icon={Download} onClick={handleDownload}>
-              Download {handoff.filename}
+              {tr('Download', 'Unduh')} {handoff.filename}
             </Button>
             <Button variant="ghost" size="sm" onClick={() => setShowRaw((v) => !v)}>
-              {showRaw ? 'Show Structured View' : 'Preview Raw .md'}
+              {showRaw ? tr('Show Structured View', 'Tampilan Terstruktur') : tr('Preview Raw .md', 'Pratinjau .md Mentah')}
             </Button>
           </div>
 
@@ -674,7 +692,9 @@ export function HandoffCard({ alertId }: { alertId: string }) {
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem', fontSize: '0.82rem' }}>
               <div>
-                <strong style={{ color: 'var(--status-healthy-fg)' }}>Confirmed Facts ({handoff.confirmedFacts.length})</strong>
+                <strong style={{ color: 'var(--status-healthy-fg)' }}>
+                  {tr('Confirmed Facts', 'Fakta Terkonfirmasi')} ({handoff.confirmedFacts.length})
+                </strong>
                 <ul style={{ margin: '0.25rem 0 0 1.1rem', padding: 0 }}>
                   {handoff.confirmedFacts.map((f, i) => (
                     <li key={i}>{f}</li>
@@ -682,7 +702,9 @@ export function HandoffCard({ alertId }: { alertId: string }) {
                 </ul>
               </div>
               <div>
-                <strong style={{ color: 'var(--status-warning-fg)' }}>Unverified Hypotheses (Require Verification)</strong>
+                <strong style={{ color: 'var(--status-warning-fg)' }}>
+                  {tr('Unverified Hypotheses (Require Verification)', 'Hipotesis Belum Terverifikasi (Perlu Verifikasi)')}
+                </strong>
                 <ul style={{ margin: '0.25rem 0 0 1.1rem', padding: 0 }}>
                   {handoff.unverifiedHypotheses.map((h, i) => (
                     <li key={i}>{h}</li>
@@ -690,7 +712,7 @@ export function HandoffCard({ alertId }: { alertId: string }) {
                 </ul>
               </div>
               <div>
-                <strong>Read-Only Investigation Commands</strong>
+                <strong>{tr('Read-Only Investigation Commands', 'Perintah Investigasi Read-Only')}</strong>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem', marginTop: '0.25rem' }}>
                   {handoff.investigationSteps.map((cmd, i) => (
                     <code key={i} className="mono" style={{ padding: '0.25rem 0.5rem', background: 'var(--color-surface-sunken)', borderRadius: '4px' }}>
@@ -1060,3 +1082,223 @@ export function BlastRadiusCard({ context }: { context: AlertContext }) {
 
 
 
+
+/* ---------------- Permission-Gated Agent Remediation Card ---------------- */
+
+export function RemediationActionCard({
+  targetType,
+  targetId,
+}: {
+  targetType: 'alert' | 'finding';
+  targetId: string;
+}) {
+  const { lang, tr } = useI18n();
+  const [bundle, setBundle] = useState<RemediationProposalsBundle | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [acceptedMap, setAcceptedMap] = useState<Record<string, boolean>>({});
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const load = async () => {
+    setLoading(true);
+    try {
+      const data = await api.remediationProposals(targetType, targetId);
+      setBundle(data);
+    } catch {
+      setBundle(null);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [targetType, targetId]);
+
+  const modeLabel = (m: RemediationMode) => {
+    if (m === 'read_only') return tr('Level 0 · Read-Only (Hanya Saran)', 'Level 0 · Read-Only (Hanya Saran)');
+    if (m === 'approval') return tr('Level 1 · Minta Izin (2 Langkah)', 'Level 1 · Minta Izin (2 Langkah)');
+    return tr('Level 2 · Otomatis (Langsung Gas)', 'Level 2 · Otomatis (Langsung Gas)');
+  };
+
+  const handleExecute = async (playbookId: string) => {
+    setErrorMsg(null);
+    setBusyId(playbookId);
+    try {
+      await actions.executeRemediation(targetType, targetId, playbookId, Boolean(acceptedMap[playbookId]));
+      await load();
+    } catch (e) {
+      setErrorMsg(e instanceof Error ? e.message : tr('Execution failed', 'Eksekusi gagal'));
+      await load();
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleRollback = async (execId: string) => {
+    setErrorMsg(null);
+    setBusyId(execId);
+    try {
+      await actions.rollbackRemediation(execId);
+      await load();
+    } catch (e) {
+      setErrorMsg(e instanceof Error ? e.message : tr('Rollback failed', 'Rollback gagal'));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  if (loading || !bundle) return null;
+
+  const mode = bundle.policy.mode;
+  const isReadOnly = mode === 'read_only';
+
+  return (
+    <div className="provenance-card">
+      <div className="provenance-header">
+        <div className="provenance-title">
+          <Terminal className="provenance-icon" aria-hidden />
+          <span>{tr('Agent Remediation Playbooks (AEGIS1 / AEGIS2)', 'Playbook Perbaikan Agen (AEGIS1 / AEGIS2)')}</span>
+        </div>
+        <Tag>{modeLabel(mode)}</Tag>
+      </div>
+
+      <p className="prose muted" style={{ fontSize: '0.82rem', marginTop: '0.35rem' }}>
+        {isReadOnly
+          ? tr(
+              'Mode Level 0 (Read-Only) aktif. AI hanya menyarankan perintah di bawah. Untuk membiarkan AI mengeksekusi langsung dengan izin 2 langkah, ubah mode di Pengaturan.',
+              'Mode Level 0 (Read-Only) aktif. AI hanya menyarankan perintah di bawah. Untuk membiarkan AI mengeksekusi langsung dengan izin 2 langkah, ubah mode di Pengaturan.',
+            )
+          : mode === 'approval'
+            ? tr(
+                'Mode Level 1 (Minta Izin) aktif: AI telah menyiapkan perintah perbaikan yang aman. Klik tombol "Jalankan Perbaikan" untuk mengeksekusi ke server.',
+                'Mode Level 1 (Minta Izin) aktif: AI telah menyiapkan perintah perbaikan yang aman. Klik tombol "Jalankan Perbaikan" untuk mengeksekusi ke server.',
+              )
+            : tr(
+                'Mode Level 2 (Otomatis) aktif: AI diizinkan mengeksekusi perbaikan langsung secara otonom.',
+                'Mode Level 2 (Otomatis) aktif: AI diizinkan mengeksekusi perbaikan langsung secara otonom.',
+              )}
+      </p>
+
+      {errorMsg && (
+        <div
+          style={{
+            marginTop: '0.6rem',
+            padding: '0.55rem 0.75rem',
+            borderRadius: '6px',
+            border: '1px solid var(--status-critical-border)',
+            background: 'var(--status-critical-bg)',
+            color: 'var(--status-critical-fg)',
+            fontSize: '0.8rem',
+          }}
+        >
+          {errorMsg}
+        </div>
+      )}
+
+      <div style={{ marginTop: '0.75rem', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+        {bundle.proposals.map((pb) => {
+          const accepted = Boolean(acceptedMap[pb.playbook_id]);
+          return (
+            <div
+              key={pb.playbook_id}
+              style={{
+                padding: '0.75rem',
+                borderRadius: '8px',
+                background: 'var(--color-surface-sunken)',
+                border: '1px solid var(--color-border-subtle)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '0.45rem',
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                <strong style={{ fontSize: '0.86rem' }}>
+                  [{pb.agent_slot}] {lang === 'id' ? pb.title_id : pb.title_en}
+                </strong>
+                <Tag>{pb.anti_lockout_safe ? tr('Anti-Lockout: Safe', 'Anti-Lockout: Aman') : tr('Anti-Lockout: Blocked', 'Anti-Lockout: Diblokir')}</Tag>
+              </div>
+
+              <div style={{ fontSize: '0.76rem', color: pb.anti_lockout_safe ? 'var(--color-text-muted)' : 'var(--status-warning-fg)' }}>
+                {lang === 'id' ? pb.anti_lockout_reason_id : pb.anti_lockout_reason_en}
+              </div>
+
+              <code className="mono" style={{ fontSize: '0.74rem', padding: '0.35rem 0.5rem', borderRadius: '4px', background: 'var(--color-surface)', border: '1px solid var(--color-border-subtle)', overflowX: 'auto' }}>
+                {pb.command}
+              </code>
+
+              <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>
+                <strong>{tr('Service Impact:', 'Dampak Layanan:')}</strong> {lang === 'id' ? pb.service_impact_id : pb.service_impact_en}
+              </div>
+              <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>
+                <strong>{tr('Rollback:', 'Rollback:')}</strong> <code className="mono">{pb.rollback_command}</code>
+              </div>
+
+              {!isReadOnly && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem', marginTop: '0.4rem', paddingTop: '0.4rem', borderTop: '1px dashed var(--color-border-subtle)' }}>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.78rem', cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={accepted}
+                      onChange={(e) => setAcceptedMap((m) => ({ ...m, [pb.playbook_id]: e.target.checked }))}
+                    />
+                    <span>{tr('Saya menyetujui perintah ini dijalankan ke server', 'Saya menyetujui perintah ini dijalankan ke server')}</span>
+                  </label>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    disabled={!accepted || busyId === pb.playbook_id}
+                    onClick={() => handleExecute(pb.playbook_id)}
+                  >
+                    {busyId === pb.playbook_id
+                      ? tr('Menjalankan…', 'Menjalankan…')
+                      : tr('⚡ Jalankan Perbaikan Sekarang', '⚡ Jalankan Perbaikan Sekarang')}
+                  </Button>
+                </div>
+              )}
+            </div>
+          );
+        })}
+
+        {bundle.executions.length > 0 && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem', marginTop: '0.25rem' }}>
+            <strong style={{ fontSize: '0.8rem' }}>{tr('Execution & Rollback History', 'Riwayat Eksekusi & Rollback')}</strong>
+            {bundle.executions.map((ex) => (
+              <div
+                key={ex.id}
+                style={{
+                  padding: '0.55rem 0.7rem',
+                  borderRadius: '6px',
+                  border: '1px solid var(--color-border-subtle)',
+                  background: 'var(--color-surface)',
+                  fontSize: '0.77rem',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: '0.5rem',
+                  flexWrap: 'wrap',
+                }}
+              >
+                <div>
+                  <span className="mono" style={{ fontWeight: 600 }}>{ex.playbook_id}</span> ·{' '}
+                  <Tag>{ex.status}</Tag> · <span className="muted">{ex.output}</span>
+                </div>
+                {ex.status === 'executed' && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={busyId === ex.id}
+                    onClick={() => handleRollback(ex.id)}
+                  >
+                    {busyId === ex.id ? tr('Rolling back…', 'Membatalkan…') : tr('Rollback', 'Batalkan (Rollback)')}
+                  </Button>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -3,15 +3,17 @@ import { setPreviewState, type PreviewState } from '../data/api';
 
 export type ThemePref = 'system' | 'light' | 'dark';
 export type TimeZonePref = 'local' | 'utc';
+export type LangPref = 'id' | 'en';
 
 export interface Preferences {
   theme: ThemePref;
   timeZone: TimeZonePref;
   relativeTimes: boolean;
   previewState: PreviewState;
+  lang: LangPref;
 }
 
-const DEFAULTS: Preferences = { theme: 'system', timeZone: 'local', relativeTimes: true, previewState: 'live' };
+const DEFAULTS: Preferences = { theme: 'system', timeZone: 'local', relativeTimes: true, previewState: 'live', lang: 'id' };
 const KEY = 'aegis.prefs';
 
 function load(): Preferences {
@@ -51,6 +53,7 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
   }, [resolvedTheme]);
 
   useEffect(() => {
+    document.documentElement.lang = prefs.lang;
     localStorage.setItem(KEY, JSON.stringify(prefs));
     setPreviewState(prefs.previewState);
   }, [prefs]);

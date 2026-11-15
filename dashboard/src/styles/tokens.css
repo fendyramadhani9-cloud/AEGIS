@@ -78,29 +78,29 @@
 }
 
 /* ================================================================
- * LIGHT — warm ivory, forest green primary, restrained amber accent
+ * LIGHT — crisp neutral slate, forest green primary, restrained accent
  * ================================================================ */
 :root,
 [data-theme='light'] {
   color-scheme: light;
 
   /* Surfaces */
-  --color-bg: #f7f2e9;            /* warm ivory canvas            */
-  --color-surface: #fdfaf4;       /* list groups, sheets          */
-  --color-surface-sunken: #f0eadf;/* code, log lines, inputs      */
+  --color-bg: #f6f7f9;            /* clean neutral canvas         */
+  --color-surface: #ffffff;       /* list groups, sheets          */
+  --color-surface-sunken: #f0f2f5;/* code, log lines, inputs      */
   --bg-elevated: var(--color-surface-sunken);
   --border-subtle: var(--color-border-subtle);
   --text-muted: var(--color-text-tertiary);
-  --color-surface-raised: #fffdf8;/* bottom nav, sheets           */
-  --color-border: #e4dacb;
-  --color-border-strong: #cdbfa9;
-  --color-divider: #ece4d7;
+  --color-surface-raised: #ffffff;/* bottom nav, sheets           */
+  --color-border: #dde2e8;
+  --color-border-strong: #cbd2db;
+  --color-divider: #eaedf2;
 
   /* Text */
-  --color-text: #1f1d1a;
-  --color-text-secondary: #5a5449;
-  --color-text-tertiary: #7d7568;
-  --color-text-inverse: #fdfaf4;
+  --color-text: #0f1419;
+  --color-text-secondary: #4a5568;
+  --color-text-tertiary: #6b7280;
+  --color-text-inverse: #ffffff;
 
   /* Brand */
   --color-primary: #0a4332;
@@ -163,9 +163,9 @@
   --elevation-3: 0 12px 40px rgba(40, 30, 15, 0.18);
   --scrim: rgba(31, 25, 18, 0.38);
 
-  /* Logo tile — the logo always sits on its native ivory */
-  --logo-tile-bg: #fbf6f3;
-  --logo-tile-border: #e4dacb;
+  /* Logo tile */
+  --logo-tile-bg: #ffffff;
+  --logo-tile-border: #dde2e8;
 }
 
 /* ================================================================

@@ -254,6 +254,7 @@ def get_incident_evidence(
 def analyze_incident(
     incident_id: str,
     req: AnalyzeIncidentRequest = AnalyzeIncidentRequest(),
+    lang: str = Query(default="en", pattern="^(en|id)$", description="Output language (en or id)"),
     service: IncidentService = Depends(get_incident_service),
 ):
     """
@@ -261,7 +262,7 @@ def analyze_incident(
     Constructs sanitized forensic context, invokes configured provider, validates output,
     and returns grounded investigation findings.
     """
-    analysis = service.analyze_incident(incident_id=incident_id, force=req.force)
+    analysis = service.analyze_incident(incident_id=incident_id, force=req.force, lang=lang)
     if not analysis:
         raise HTTPException(
             status_code=http_status.HTTP_404_NOT_FOUND,
@@ -382,5 +383,5 @@ def analyze_alert(
         service.repo.upsert_incident(inc_dict, alert_ids=[alert_id])
         target_inc_id = inc_dict["id"]
 
-    analysis = service.analyze_incident(target_inc_id, force=req.force)
+    analysis = service.analyze_incident(target_inc_id, force=req.force, lang="en")
     return analysis

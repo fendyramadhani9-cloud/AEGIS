@@ -9,6 +9,7 @@ import type { AgentStatus } from '../data/types';
 import { useQuery } from '../lib/hooks';
 import { agentStatusMeta, sourceStatusMeta } from '../lib/status';
 import { useTimeFormat } from '../lib/time';
+import { useI18n } from '../lib/i18n';
 
 type Filter = 'all' | AgentStatus;
 const ORDER: Record<AgentStatus, number> = { offline: 0, delayed: 1, unknown: 2, online: 3 };
@@ -17,6 +18,7 @@ export function HostsScreen() {
   const [params, setParams] = useSearchParams();
   const filter = (params.get('status') as Filter) || 'all';
   const { when } = useTimeFormat();
+  const { tr } = useI18n();
 
   const q = useQuery(async () => {
     const [hosts, alerts, findings, gaps] = await Promise.all([
@@ -29,18 +31,21 @@ export function HostsScreen() {
   });
 
   return (
-    <Screen title="Hosts">
+    <Screen title={tr('Hosts', 'Host')}>
       <PageIntro>
-        Status is based on when data was last received from each host’s agent. The AEGIS agent runs in read-only mode.
+        {tr(
+          'Status is based on when data was last received from each host’s agent. The AEGIS agent runs in read-only mode.',
+          'Status didasarkan pada kapan data terakhir diterima dari agen masing-masing host. Agen AEGIS berjalan dalam mode read-only.',
+        )}
       </PageIntro>
 
       <div className="filter-bar">
         <Chips<Filter>
-          label="Filter by status"
+          label={tr('Filter by status', 'Filter berdasarkan status')}
           value={filter}
           onChange={(v) => setParams(v === 'all' ? {} : { status: v }, { replace: true })}
           options={[
-            { value: 'all', label: 'All Hosts' },
+            { value: 'all', label: tr('All Hosts', 'Semua Host') },
             ...(Object.keys(agentStatusMeta) as AgentStatus[]).map((s) => ({
               value: s,
               label: agentStatusMeta[s].label,

@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Nusantara Infra · Portal Internal Karyawan & Admin</title>
+  <style>
+    :root {
+      --bg: #f4f6f9;
+      --card: #ffffff;
+      --ink: #0f172a;
+      --muted: #64748b;
+      --border: #e2e8f0;
+      --primary: #0f766e;
+      --primary-hover: #0d5e58;
+      --danger-bg: #fef2f2;
+      --danger-ink: #b91c1c;
+      --ok-bg: #ecfdf5;
+      --ok-ink: #047857;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    header {
+      background: #0f172a;
+      color: #f8fafc;
+      padding: 14px 32px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .brand {
+      font-weight: 700;
+      font-size: 16px;
+      letter-spacing: -0.01em;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .brand-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: #14b8a6;
+    }
+    nav a {
+      color: #cbd5e1;
+      text-decoration: none;
+      font-size: 13px;
+      margin-left: 20px;
+    }
+    nav a:hover { color: #ffffff; }
+    main {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 32px 16px;
+    }
+    .login-card {
+      width: 100%;
+      max-width: 420px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 32px;
+      box-shadow: 0 10px 30px rgba(15, 23, 42, 0.06);
+    }
+    .badge {
+      display: inline-block;
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--primary);
+      background: #ccfbf1;
+      padding: 4px 10px;
+      border-radius: 999px;
+      margin-bottom: 12px;
+    }
+    h1 {
+      font-size: 22px;
+      font-weight: 700;
+      margin-bottom: 6px;
+    }
+    .subtitle {
+      font-size: 14px;
+      color: var(--muted);
+      margin-bottom: 22px;
+      line-height: 1.45;
+    }
+    label {
+      display: block;
+      font-size: 13px;
+      font-weight: 600;
+      margin-bottom: 6px;
+      color: #334155;
+    }
+    input {
+      width: 100%;
+      padding: 10px 12px;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      font-size: 14px;
+      margin-bottom: 16px;
+      outline: none;
+      transition: border-color 0.15s;
+    }
+    input:focus { border-color: var(--primary); }
+    button {
+      width: 100%;
+      padding: 11px 16px;
+      background: var(--primary);
+      color: #ffffff;
+      border: none;
+      border-radius: 8px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:hover { background: var(--primary-hover); }
+    .alert {
+      margin-top: 16px;
+      padding: 11px 14px;
+      border-radius: 8px;
+      font-size: 13px;
+      display: none;
+    }
+    .alert.err { display: block; background: var(--danger-bg); color: var(--danger-ink); border: 1px solid #fecaca; }
+    .alert.ok { display: block; background: var(--ok-bg); color: var(--ok-ink); border: 1px solid #a7f3d0; }
+    footer {
+      text-align: center;
+      padding: 16px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span class="brand-dot"></span>
+      <span>Nusantara Infra · SSO Portal</span>
+    </div>
+    <nav>
+      <a href="/status">Status Layanan</a>
+      <a href="/docs">Dokumentasi API</a>
+      <a href="/admin">Konsol Admin</a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="login-card">
+      <span class="badge">Environment Produksi · Demo Target</span>
+      <h1>Masuk ke Portal Internal</h1>
+      <p class="subtitle">
+        Gunakan kredensial operator atau admin infrastruktur untuk mengakses panel operasional.
+      </p>
+
+      <form id="loginForm">
+        <label for="username">Username / Email</label>
+        <input id="username" name="username" type="text" placeholder="admin@nusantara-infra.id" required autocomplete="off" />
+
+        <label for="password">Kata Sandi</label>
+        <input id="password" name="password" type="password" placeholder="Masukkan kata sandi" required />
+
+        <button type="submit">Masuk Sistem</button>
+      </form>
+
+      <div id="feedback" class="alert"></div>
+    </section>
+  </main>
+
+  <footer>
+    &copy; 2026 Nusantara Infra &middot; Server Target Demo untuk Pengujian Pemantauan AEGIS
+  </footer>
+
+  <script>
+    const form = document.getElementById('loginForm');
+    const feedback = document.getElementById('feedback');
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      feedback.className = 'alert';
+      feedback.textContent = '';
+
+      const username = document.getElementById('username').value;
+      const password = document.getElementById('password').value;
+
+      try {
+        const res = await fetch('/api/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username, password }),
+        });
+        const data = await res.json();
+        if (res.ok) {
+          feedback.className = 'alert ok';
+          feedback.textContent = data.message || 'Autentikasi berhasil.';
+        } else {
+          feedback.className = 'alert err';
+          feedback.textContent = data.message || 'Username atau kata sandi salah.';
+        }
+      } catch (err) {
+        feedback.className = 'alert err';
+        feedback.textContent = 'Gagal menghubungi server autentikasi.';
+      }
+    });
+  </script>
+</body>
+</html>
